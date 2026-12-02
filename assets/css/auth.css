@@ -1,0 +1,79 @@
+/* BantuIT - halaman autentikasi (Login, Register, Lupa & Reset kata sandi) */
+
+body.auth { display: flex; min-height: 100vh; background: var(--white); }
+
+/* ---------- panel kiri "Cerita layanan" ---------- */
+.auth-story {
+    display: flex; flex-direction: column; gap: 56px; flex-shrink: 0;
+    width: 600px; min-height: 100vh; padding: 56px; overflow: hidden;
+    background: var(--navy); color: var(--white);
+}
+.auth-brand { display: flex; align-items: center; gap: 10px; }
+.auth-brand-mark {
+    display: flex; align-items: center; justify-content: center;
+    width: 36px; height: 36px; border-radius: 10px; background: rgba(255, 255, 255, 0.13);
+}
+.auth-brand-name { font-size: 21px; font-weight: 700; }
+.auth-promise { display: flex; flex-direction: column; gap: 20px; }
+.auth-headline { font-size: 42px; font-weight: 600; line-height: 1.5; }
+.auth-lead { font-size: 16px; color: #b9cbe7; }
+.auth-flow {
+    display: flex; flex-direction: column; gap: 20px; padding: 28px;
+    border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 20px; background: rgba(255, 255, 255, 0.05);
+}
+.auth-flow-head { display: flex; align-items: flex-start; justify-content: space-between; font-size: 14px; font-weight: 600; }
+.auth-step { display: flex; align-items: center; gap: 16px; }
+.auth-step-icon {
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    width: 44px; height: 44px; border-radius: 12px; background: rgba(255, 255, 255, 0.08);
+}
+.auth-step-text { display: flex; flex-direction: column; gap: 3px; }
+.auth-step-title { font-size: 14px; font-weight: 500; }
+.auth-step-desc { font-size: 12px; color: #b9cbe7; }
+.auth-contact { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #b9cbe7; }
+
+/* ---------- area autentikasi ---------- */
+.auth-area {
+    display: flex; flex-direction: column; justify-content: space-between; gap: 40px;
+    flex: 1; min-width: 0; min-height: 100vh; padding: 64px 100px 40px;
+}
+.auth-nav, .auth-footer { display: flex; justify-content: space-between; gap: 16px; font-size: 12px; color: var(--muted); }
+.auth-footer { font-size: 11px; }
+.auth-form { display: flex; flex-direction: column; gap: 22px; width: 100%; max-width: 640px; }
+.auth-intro { display: flex; flex-direction: column; gap: 8px; }
+.auth-title { font-size: 30px; font-weight: 400; }
+.auth-subtitle { font-size: 14px; color: var(--muted); }
+.auth-symbol {
+    display: flex; align-items: center; justify-content: center;
+    width: 56px; height: 56px; border-radius: 16px; background: var(--blue-soft);
+}
+.auth-form .form { gap: 22px; }
+.auth-submit { height: 46px; width: 100%; }
+.auth-submit.is-locked { background: var(--border); color: var(--muted); border-color: var(--border); opacity: 1; }
+.auth-options { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.auth-options a { font-size: 13px; font-weight: 600; }
+.auth-switch { display: flex; justify-content: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.auth-switch a, .auth-back a { font-weight: 600; }
+.auth-note { display: flex; justify-content: center; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.auth-back { display: flex; justify-content: center; }
+.auth-back a { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.auth-help { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.auth-help p:first-child { font-weight: 600; }
+.auth-help p:last-child { color: var(--muted); }
+
+.strength { display: flex; flex-direction: column; gap: 8px; }
+.strength-bar { display: flex; gap: 5px; }
+.strength-bar span { flex: 1; height: 4px; border-radius: 2px; background: var(--border); }
+.strength[data-score="1"] .strength-bar span:nth-child(-n+1),
+.strength[data-score="2"] .strength-bar span:nth-child(-n+2) { background: var(--amber); }
+.strength[data-score="3"] .strength-bar span:nth-child(-n+3),
+.strength[data-score="4"] .strength-bar span { background: var(--green); }
+.strength-label { font-size: 12px; font-weight: 600; color: var(--muted); }
+.strength[data-score="1"] .strength-label, .strength[data-score="2"] .strength-label { color: var(--amber); }
+.strength[data-score="3"] .strength-label, .strength[data-score="4"] .strength-label { color: var(--green); }
+
+@media (max-width: 1100px) {
+    .auth-story { display: none; }
+    .auth-area { padding: 32px 16px; align-items: center; }
+    .auth-nav, .auth-footer { width: 100%; max-width: 640px; }
+}

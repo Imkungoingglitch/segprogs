@@ -1,0 +1,14 @@
+# Environment (berisi password)
+.env
+
+# Uploaded files (keep folder only)
+uploads/profiles/*
+!uploads/profiles/.gitkeep
+storage/attachments/*
+!storage/attachments/.gitkeep
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
