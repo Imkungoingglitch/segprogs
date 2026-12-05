@@ -1,252 +1,445 @@
+
 <?php
+/**
+ * IT Helpdesk - Manage Categories
+ *
+ * Admin authorization, CRUD, and CSRF protection
+ */
 
-declare(strict_types=1);
-
+require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/auth.php';
 
-$user = current_user();
-if ($user === null) {
-    $_SESSION['flash'][] = ['type' => 'warning', 'message' => 'Silakan masuk untuk melanjutkan.'];
-    header('Location: /auth/login.php');
-    exit;
+start_secure_session();
+require_role(['admin']);
+
+// Verify current account authorization
+$stmt = $pdo->prepare(
+    "SELECT role, is_active FROM users WHERE id = ?"
+);
+$stmt->execute([$_SESSION['user_id']]);
+$admin = $stmt->fetch();
+
+if (!$admin || $admin['role'] !== 'admin' || !$admin['is_active']) {
+    http_response_code(403);
+    exit('Akses ditolak.');
 }
-if ($user['role'] !== 'admin') {
-    abort(403);
+
+$error = '';
+$success = $_SESSION['category_success'] ?? '';
+unset($_SESSION['category_success']);
+
+function escape($value): string
+{
+    return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
 }
 
-$search = mb_substr(trim($_GET['q'] ?? ''), 0, 100);
-$editId = filter_var($_GET['edit'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
-$errors = [];
-$form   = ['name' => '', 'description' => '', 'is_active' => '1'];
-
-$back = static fn (array $extra = []): string => rtrim('/admin/categories.php?' . http_build_query(array_filter(['q' => $search] + $extra)), '?');
-
+// Process category actions
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action = trim($_POST['action'] ?? '');
-    $id     = filter_var($_POST['id'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
 
-    $exists = false;
-    if ($id !== null) {
-        $stmt = db()->prepare('SELECT 1 FROM categories WHERE id = ?');
-        $stmt->execute([$id]);
-        $exists = (bool) $stmt->fetchColumn();
+    $token = $_POST['csrf_token'] ?? null;
+
+    if (!is_string($token) || !validate_csrf_token($token)) {
+        http_response_code(403);
+        exit('Permintaan tidak valid.');
     }
 
-    if ($action === 'save') {
-        $form = [
-            'name'        => trim($_POST['name'] ?? ''),
-            'description' => trim($_POST['description'] ?? ''),
-            'is_active'   => ($_POST['is_active'] ?? '') === '0' ? '0' : '1',
-        ];
-        if (!(mb_strlen($form['name']) >= 2 && mb_strlen($form['name']) <= 50)) {
-            $errors['name'] = 'Nama kategori harus 2–50 karakter.';
-        }
-        if (mb_strlen($form['description'], 'UTF-8') > 255) {
-            $errors['description'] = 'Deskripsi maksimal 255 karakter.';
-        }
-        if ($id !== null && !$exists) {
-            abort(404);
-        }
+    $action = $_POST['action'] ?? '';
+    $id = filter_input(INPUT_POST, 'id', FILTER_VALIDATE_INT);
 
-        if (!$errors) {
-            try {
-                if ($id === null) {
-                    db()->prepare('INSERT INTO categories (name, description, is_active) VALUES (?, ?, ?)')
-                        ->execute([$form['name'], $form['description'] ?: null, (int) $form['is_active']]);
-                    $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Kategori "' . $form['name'] . '" ditambahkan.'];
-                } else {
-                    db()->prepare('UPDATE categories SET name = ?, description = ?, is_active = ? WHERE id = ?')
-                        ->execute([$form['name'], $form['description'] ?: null, (int) $form['is_active'], $id]);
-                    $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Kategori "' . $form['name'] . '" disimpan.'];
-                }
-                header('Location: ' . $back());
-                exit;
-            } catch (PDOException $e) {
-                if ($e->getCode() !== '23000') {
-                    throw $e;
-                }
-                $errors['name'] = 'Nama kategori sudah dipakai.';
+    try {
+
+        // Create or update category
+        if ($action === 'create' || $action === 'update') {
+
+            $name = trim($_POST['name'] ?? '');
+            $description = trim($_POST['description'] ?? '');
+            $isActive = isset($_POST['is_active']) ? 1 : 0;
+
+            if ($name === '') {
+                throw new RuntimeException('Nama kategori wajib diisi.');
             }
-        }
-        $editId = $id;
-    } elseif ($action === 'toggle' && $exists) {
-        db()->prepare('UPDATE categories SET is_active = 1 - is_active WHERE id = ?')->execute([$id]);
-        $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Status kategori diperbarui.'];
-        header('Location: ' . $back());
-        exit;
-    } elseif ($action === 'delete' && $exists) {
-        $stmt = db()->prepare('SELECT COUNT(*) FROM tickets WHERE category_id = ?');
-        $stmt->execute([$id]);
-        if ((int) $stmt->fetchColumn() > 0) {
-            $_SESSION['flash'][] = ['type' => 'error', 'message' => 'Kategori yang sudah dipakai tiket tidak dapat dihapus. Nonaktifkan saja.'];
+
+            if (mb_strlen($name) > 100 || mb_strlen($description) > 255) {
+                throw new RuntimeException('Data melebihi batas karakter.');
+            }
+
+            if ($action === 'create') {
+
+                $stmt = $pdo->prepare(
+                    "INSERT INTO categories
+                    (name, description, is_active)
+                    VALUES (?, ?, ?)"
+                );
+
+                $stmt->execute([
+                    $name,
+                    $description,
+                    $isActive
+                ]);
+
+                $_SESSION['category_success'] =
+                    'Kategori berhasil ditambahkan.';
+
+            } else {
+
+                if (!$id || $id < 1) {
+                    throw new RuntimeException('ID kategori tidak valid.');
+                }
+
+                $stmt = $pdo->prepare(
+                    "UPDATE categories
+                    SET name = ?, description = ?, is_active = ?
+                    WHERE id = ?"
+                );
+
+                $stmt->execute([
+                    $name,
+                    $description,
+                    $isActive,
+                    $id
+                ]);
+
+                $_SESSION['category_success'] =
+                    'Kategori berhasil diperbarui.';
+            }
+
+        // Delete category
+        } elseif ($action === 'delete') {
+
+            if (!$id || $id < 1) {
+                throw new RuntimeException('ID kategori tidak valid.');
+            }
+
+            $stmt = $pdo->prepare(
+                "DELETE FROM categories
+                 WHERE id = ?
+                 AND NOT EXISTS (
+                     SELECT 1 FROM tickets
+                     WHERE category_id = ?
+                 )"
+            );
+
+            $stmt->execute([$id, $id]);
+
+            if ($stmt->rowCount() === 0) {
+                throw new RuntimeException(
+                    'Kategori tidak ditemukan atau masih digunakan tiket.'
+                );
+            }
+
+            $_SESSION['category_success'] =
+                'Kategori berhasil dihapus.';
+
         } else {
-            try {
-                db()->prepare('DELETE FROM categories WHERE id = ?')->execute([$id]);
-                $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Kategori dihapus.'];
-            } catch (PDOException $e) {
-                if ($e->getCode() !== '23000') {
-                    throw $e;
-                }
-                $_SESSION['flash'][] = ['type' => 'error', 'message' => 'Kategori sedang dipakai tiket dan tidak dapat dihapus.'];
-            }
+            throw new RuntimeException('Action tidak valid.');
         }
-        header('Location: ' . $back());
+
+        header('Location: categories.php');
         exit;
-    } else {
-        abort(400);
+
+    } catch (PDOException $e) {
+
+        error_log($e->getMessage());
+
+        $error = 'Operasi gagal. Pastikan nama kategori tidak duplikat.';
+
+    } catch (RuntimeException $e) {
+
+        $error = $e->getMessage();
     }
 }
 
-$sql = 'SELECT c.id, c.name, c.description, c.icon, c.is_active, COUNT(t.id) AS ticket_count
-        FROM categories c LEFT JOIN tickets t ON t.category_id = c.id';
-$params = [];
-if ($search !== '') {
-    $sql .= ' WHERE c.name LIKE ? OR c.description LIKE ?';
-    $params = ['%' . addcslashes($search, '%_\\') . '%', '%' . addcslashes($search, '%_\\') . '%'];
-}
-$stmt = db()->prepare($sql . ' GROUP BY c.id, c.name, c.description, c.icon, c.is_active ORDER BY c.is_active DESC, ticket_count DESC, c.name');
-$stmt->execute($params);
+// Read all categories
+$stmt = $pdo->query(
+    "SELECT id, name, description, is_active
+     FROM categories
+     ORDER BY id DESC"
+);
+
 $categories = $stmt->fetchAll();
 
-$stats = db()->query('SELECT SUM(is_active = 1) AS active, SUM(is_active = 0) AS inactive FROM categories')->fetch();
-$totalTickets = (int) db()->query('SELECT COUNT(*) FROM tickets')->fetchColumn();
+// Get category for editing
+$editCategory = null;
+$editId = filter_input(INPUT_GET, 'edit', FILTER_VALIDATE_INT);
 
-$editing = null;
-if ($editId !== null) {
-    $stmt = db()->prepare('SELECT c.*, (SELECT COUNT(*) FROM tickets t WHERE t.category_id = c.id) AS ticket_count FROM categories c WHERE c.id = ?');
+if ($editId && $editId > 0) {
+
+    $stmt = $pdo->prepare(
+        "SELECT * FROM categories WHERE id = ?"
+    );
+
     $stmt->execute([$editId]);
-    $editing = $stmt->fetch() ?: null;
-    if ($editing && !($_SERVER['REQUEST_METHOD'] === 'POST')) {
-        $form = ['name' => $editing['name'], 'description' => (string) $editing['description'], 'is_active' => (string) $editing['is_active']];
-    }
+    $editCategory = $stmt->fetch();
 }
 
-$pageTitle = 'Kelola kategori';
-$crumb     = 'Kategori';
-$activeNav = 'categories';
-require __DIR__ . '/../includes/header.php';
+$csrfToken = generate_csrf_token();
 ?>
 
-<section class="page-header">
-    <div class="page-intro">
-        <p class="eyebrow">ADMINISTRASI</p>
-        <h1 class="page-title">Kelola kategori</h1>
-        <p class="page-subtitle">Atur pengelompokan tiket agar permintaan diteruskan ke tim yang tepat.</p>
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Manage Categories - HelpDesk+</title>
+
+    <style>
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #f2f5f9;
+            color: #1d2b4e;
+        }
+
+        nav {
+            background: #1d2b4e;
+            color: white;
+            padding: 24px 7%;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 15px;
+        }
+
+        nav a {
+            color: white;
+            text-decoration: none;
+            margin-left: 20px;
+        }
+
+        main {
+            max-width: 1150px;
+            margin: 40px auto;
+            padding: 20px;
+        }
+
+        .card {
+            background: white;
+            border-radius: 12px;
+            padding: 25px;
+            margin-bottom: 25px;
+            overflow-x: auto;
+        }
+
+        label {
+            display: block;
+            font-weight: bold;
+            margin-bottom: 8px;
+        }
+
+        input[type=text], textarea {
+            width: 100%;
+            padding: 12px;
+            border: 1px solid #dbe1eb;
+            border-radius: 7px;
+            margin-bottom: 18px;
+            font-family: inherit;
+        }
+
+        button, .btn {
+            background: #40549b;
+            color: white;
+            padding: 10px 16px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            text-decoration: none;
+            display: inline-block;
+        }
+
+        .danger { background: #dc3545; }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            padding: 15px;
+            border-bottom: 1px solid #e6eaf0;
+            text-align: left;
+        }
+
+        th { background: #f5f7fa; }
+
+        .success {
+            background: #e5f5e9;
+            color: #23743c;
+            padding: 15px;
+            border-radius: 7px;
+            margin-bottom: 20px;
+        }
+
+        .error {
+            background: #fdeaea;
+            color: #b52c2c;
+            padding: 15px;
+            border-radius: 7px;
+            margin-bottom: 20px;
+        }
+
+        .active { color: #238443; }
+        .inactive { color: #dc3545; }
+    </style>
+</head>
+
+<body>
+
+<nav>
+    <strong>🎧 HelpDesk+</strong>
+
+    <div>
+        <a href="/tickets/index.php">Tickets</a>
+        <a href="/admin/categories.php">Categories</a>
+        <a href="/admin/users.php">Users</a>
+        <a href="/profile/index.php">Profile</a>
     </div>
-    <a class="btn btn-primary" href="<?= e($back()) ?>#editor" data-focus="name"><?= icon('plus-white-18') ?>Tambah kategori</a>
-</section>
+</nav>
 
-<section class="metrics">
-    <div class="panel metric"><div class="metric-row"><span class="metric-label">Kategori aktif</span><span class="metric-value"><?= e((int) $stats['active']) ?></span></div></div>
-    <div class="panel metric"><div class="metric-row"><span class="metric-label">Total tiket</span><span class="metric-value"><?= e($totalTickets) ?></span></div></div>
-    <div class="panel metric"><div class="metric-row"><span class="metric-label">Kategori nonaktif</span><span class="metric-value"><?= e((int) $stats['inactive']) ?></span></div></div>
-</section>
+<main>
 
-<div class="row">
-    <section class="panel grow">
-        <h2 class="panel-title">Daftar kategori</h2>
-        <form method="GET" action="/admin/categories.php">
-            <label class="search search-sm">
-                <?= icon('search-gray-18') ?>
-                <span class="visually-hidden">Cari kategori</span>
-                <input type="search" name="q" value="<?= e($search) ?>" maxlength="100" placeholder="Cari nama kategori...">
+    <h1>Manage Categories</h1>
+    <p>Kelola kategori laporan bantuan IT.</p>
+
+    <?php if ($success): ?>
+        <div class="success"><?= escape($success) ?></div>
+    <?php endif; ?>
+
+    <?php if ($error): ?>
+        <div class="error"><?= escape($error) ?></div>
+    <?php endif; ?>
+
+    <div class="card">
+
+        <h2>
+            <?= $editCategory ? 'Edit Category' : 'Add Category' ?>
+        </h2>
+
+        <form method="POST" action="categories.php">
+
+            <input type="hidden" name="csrf_token"
+                   value="<?= escape($csrfToken) ?>">
+
+            <input type="hidden" name="action"
+                   value="<?= $editCategory ? 'update' : 'create' ?>">
+
+            <?php if ($editCategory): ?>
+                <input type="hidden" name="id"
+                       value="<?= (int) $editCategory['id'] ?>">
+            <?php endif; ?>
+
+            <label>Nama Kategori</label>
+
+            <input type="text" name="name" maxlength="100"
+                   value="<?= escape($editCategory['name'] ?? '') ?>"
+                   required>
+
+            <label>Deskripsi</label>
+
+            <textarea name="description"
+                      maxlength="255"
+                      rows="3"><?= escape($editCategory['description'] ?? '') ?></textarea>
+
+            <label>
+                <input type="checkbox" name="is_active"
+                    <?= ($editCategory['is_active'] ?? 1) ? 'checked' : '' ?>>
+                Active
             </label>
+
+            <br>
+
+            <button type="submit">
+                <?= $editCategory ? 'Save Changes' : 'Add Category' ?>
+            </button>
+
+            <?php if ($editCategory): ?>
+                <a class="btn" href="categories.php">Cancel</a>
+            <?php endif; ?>
+
         </form>
 
-        <?php if (!$categories): ?>
-            <p class="empty">Tidak ada kategori<?= $search !== '' ? ' yang cocok' : '' ?>.</p>
-        <?php else: ?>
-            <div class="table-wrap">
-                <table class="table table-compact">
-                    <thead>
-                        <tr>
-                            <th>NAMA &amp; DESKRIPSI</th>
-                            <th class="w-50">TIKET</th>
-                            <th class="w-80">STATUS</th>
-                            <th class="w-66">AKSI</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <?php foreach ($categories as $cat): ?>
-                            <?php $active = (int) $cat['is_active'] === 1; ?>
-                            <tr<?= $editing && (int) $editing['id'] === (int) $cat['id'] ? ' class="is-selected"' : '' ?>>
-                                <td>
-                                    <div class="category-cell">
-                                        <?= icon(CATEGORY_ICONS[$cat['icon']] ?? CATEGORY_ICONS['folder']) ?>
-                                        <div class="cell-title">
-                                            <span class="category-name"><?= e($cat['name']) ?></span>
-                                            <span class="cell-meta"><?= e($cat['description'] ?: '—') ?></span>
-                                        </div>
-                                    </div>
-                                </td>
-                                <td><?= e($cat['ticket_count']) ?></td>
-                                <td><?= $active ? badge('Aktif', 'green') : badge('Nonaktif', 'gray') ?></td>
-                                <td>
-                                    <div class="cell-actions">
-                                        <a href="<?= e($back(['edit' => $cat['id']])) ?>#editor" title="Edit kategori" aria-label="Edit <?= e($cat['name']) ?>"><?= icon('pencil-blue-16') ?></a>
-                                        <form method="POST" action="<?= e($back()) ?>" data-confirm="<?= $active ? 'Nonaktifkan' : 'Aktifkan' ?> kategori &quot;<?= e($cat['name']) ?>&quot;?">
-                                            <?= csrf_field() ?>
-                                            <input type="hidden" name="action" value="toggle">
-                                            <input type="hidden" name="id" value="<?= e($cat['id']) ?>">
-                                            <button type="submit" class="icon-button" title="<?= $active ? 'Arsipkan' : 'Aktifkan' ?>" aria-label="<?= $active ? 'Arsipkan' : 'Aktifkan' ?> <?= e($cat['name']) ?>"><?= icon('archive-gray-16') ?></button>
-                                        </form>
-                                    </div>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
-        <?php endif; ?>
-        <p class="hint">Menampilkan <?= e(count($categories)) ?> kategori</p>
-    </section>
+    </div>
 
-    <aside class="col col-320" id="editor">
-        <form method="POST" action="<?= e($back($editing ? ['edit' => $editing['id']] : [])) ?>" class="panel" novalidate>
-            <?= csrf_field() ?>
-            <input type="hidden" name="action" value="save">
-            <?php if ($editing): ?><input type="hidden" name="id" value="<?= e($editing['id']) ?>"><?php endif; ?>
+    <div class="card">
 
-            <div class="panel-head">
-                <h2 class="panel-title"><?= $editing ? 'Edit kategori' : 'Tambah kategori' ?></h2>
-                <p class="panel-subtitle"><?= $editing ? 'Kategori yang dipilih: ' . e($editing['name']) : 'Isi detail kategori baru.' ?></p>
-            </div>
+        <h2>Category List</h2>
 
-            <div class="field">
-                <label class="label" for="name">Nama kategori *</label>
-                <input class="input" type="text" id="name" name="name" maxlength="50" value="<?= e($form['name']) ?>" required>
-                <?php if (isset($errors['name'])): ?><p class="field-error"><?= e($errors['name']) ?></p><?php endif; ?>
-            </div>
-            <div class="field">
-                <label class="label" for="description">Deskripsi</label>
-                <textarea class="input input-short" id="description" name="description" maxlength="255"><?= e($form['description']) ?></textarea>
-                <?php if (isset($errors['description'])): ?><p class="field-error"><?= e($errors['description']) ?></p><?php endif; ?>
-            </div>
-            <div class="field">
-                <label class="label" for="is_active">Status</label>
-                <select class="input" id="is_active" name="is_active">
-                    <option value="1"<?= $form['is_active'] === '1' ? ' selected' : '' ?>>Aktif</option>
-                    <option value="0"<?= $form['is_active'] === '0' ? ' selected' : '' ?>>Nonaktif</option>
-                </select>
-            </div>
-            <hr class="divider">
-            <div class="actions">
-                <a class="btn btn-secondary" href="<?= e($back()) ?>">Batal</a>
-                <button type="submit" class="btn btn-primary"><?= icon('check-white-18') ?>Simpan</button>
-            </div>
-        </form>
+        <table>
 
-        <?php if ($editing && (int) $editing['ticket_count'] === 0): ?>
-            <form method="POST" action="<?= e($back()) ?>" data-confirm="Hapus kategori &quot;<?= e($editing['name']) ?>&quot; secara permanen?">
-                <?= csrf_field() ?>
-                <input type="hidden" name="action" value="delete">
-                <input type="hidden" name="id" value="<?= e($editing['id']) ?>">
-                <button type="submit" class="link-button link-danger">Hapus kategori ini</button>
-            </form>
-        <?php endif; ?>
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Name</th>
+                    <th>Description</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
 
-        <?= message_box('blue', 'Riwayat tiket tetap tersimpan', 'Nonaktifkan kategori yang tidak lagi digunakan. Tiket lama tetap mempertahankan kategorinya.') ?>
-    </aside>
-</div>
+            <tbody>
 
-<?php require __DIR__ . '/../includes/footer.php'; ?>
+                <?php foreach ($categories as $category): ?>
+
+                    <tr>
+
+                        <td><?= (int) $category['id'] ?></td>
+
+                        <td><?= escape($category['name']) ?></td>
+
+                        <td><?= escape($category['description']) ?></td>
+
+                        <td class="<?= $category['is_active'] ? 'active' : 'inactive' ?>">
+                            <?= $category['is_active'] ? 'Active' : 'Inactive' ?>
+                        </td>
+
+                        <td>
+
+                            <a class="btn"
+                               href="?edit=<?= (int) $category['id'] ?>">
+                                Edit
+                            </a>
+
+                            <form method="POST"
+                                  action="categories.php"
+                                  style="display:inline"
+                                  onsubmit="return confirm('Hapus kategori ini?');">
+
+                                <input type="hidden" name="csrf_token"
+                                       value="<?= escape($csrfToken) ?>">
+
+                                <input type="hidden" name="action"
+                                       value="delete">
+
+                                <input type="hidden" name="id"
+                                       value="<?= (int) $category['id'] ?>">
+
+                                <button type="submit" class="danger">
+                                    Delete
+                                </button>
+
+                            </form>
+
+                        </td>
+
+                    </tr>
+
+                <?php endforeach; ?>
+
+                <?php if (!$categories): ?>
+                    <tr>
+                        <td colspan="5">Belum ada kategori.</td>
+                    </tr>
+                <?php endif; ?>
+
+            </tbody>
+
+        </table>
+
+    </div>
+
+</main>
+
+</body>
+</html>

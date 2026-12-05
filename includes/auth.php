@@ -1,103 +1,81 @@
+
 <?php
+/**
+ * HelpDesk+ - Authentication Helper
+ */
 
-declare(strict_types=1);
+// Start secure session
+function start_secure_session(): void
+{
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        return;
+    }
 
-require_once __DIR__ . '/../config/database.php';
-require_once __DIR__ . '/functions.php';
+    $isSecure = (
+        isset($_SERVER['HTTPS']) &&
+        $_SERVER['HTTPS'] !== 'off'
+    );
 
-const SESSION_IDLE_TIMEOUT = 1800;
-
-if (session_status() !== PHP_SESSION_ACTIVE) {
-    $https = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
-
-    session_name('HELPDESKSESSID');
     session_set_cookie_params([
         'lifetime' => 0,
-        'path'     => '/',
-        'secure'   => $https,
+        'path' => '/',
+        'secure' => $isSecure,
         'httponly' => true,
-        'samesite' => 'Strict',
+        'samesite' => 'Lax'
     ]);
+
     session_start();
 }
 
-if (isset($_SESSION['last_activity']) && time() - (int) $_SESSION['last_activity'] > SESSION_IDLE_TIMEOUT) {
-    $wasLoggedIn = !empty($_SESSION['user_id']);
-    $_SESSION = [];
-    session_regenerate_id(true);
-    if ($wasLoggedIn) {
-        $_SESSION['flash'][] = ['type' => 'warning', 'message' => 'Sesi Anda berakhir karena tidak ada aktivitas. Silakan masuk kembali.'];
-    }
-}
-$_SESSION['last_activity'] = time();
-
-function csrf_token(): string
+// Generate CSRF token
+function generate_csrf_token(): string
 {
-    if (empty($_SESSION['csrf_token']) || !is_string($_SESSION['csrf_token'])) {
+    if (empty($_SESSION['csrf_token'])) {
         $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
     }
 
     return $_SESSION['csrf_token'];
 }
 
-function csrf_field(): string
+// Validate CSRF token
+function validate_csrf_token(?string $token): bool
 {
-    return '<input type="hidden" name="csrf_token" value="' . e(csrf_token()) . '">';
+    return isset($_SESSION['csrf_token'])
+        && is_string($token)
+        && hash_equals($_SESSION['csrf_token'], $token);
 }
 
-function csrf_verify(): void
+// Check login status
+function is_logged_in(): bool
 {
-    $token = $_POST['csrf_token'] ?? '';
+    return isset($_SESSION['user_id'])
+        && is_numeric($_SESSION['user_id']);
+}
 
-    if (!is_string($token) || $token === '' || !hash_equals(csrf_token(), $token)) {
-        abort(
-            400,
-            'Permintaan tidak dapat diverifikasi',
-            'Sesi Anda mungkin telah berakhir atau berkas yang diunggah terlalu besar. Kembali, muat ulang halaman, lalu coba lagi.'
-        );
+// Require login
+function require_login(): void
+{
+    if (!is_logged_in()) {
+        header('Location: /auth/login.php');
+        exit;
     }
 }
 
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
-    csrf_verify();
-}
-
-function current_user(bool $refresh = false): ?array
+// Check user role
+function has_role(string $role): bool
 {
-    static $cached = false;
-
-    if ($cached !== false && !$refresh) {
-        return $cached;
-    }
-
-    $cached = null;
-    $userId = $_SESSION['user_id'] ?? null;
-
-    if (is_int($userId) && $userId > 0) {
-        $stmt = db()->prepare(
-            'SELECT id, name, email, role, department, job_title, phone, photo, is_active, notify_status, notify_reply,
-                    last_seen_at, password_changed_at, created_at, updated_at
-             FROM users WHERE id = ?'
-        );
-        $stmt->execute([$userId]);
-        $user = $stmt->fetch();
-
-        if ($user && (int) $user['is_active'] === 1) {
-            $user['id'] = (int) $user['id'];
-            $cached = $user;
-
-            if (time() - (int) ($_SESSION['last_seen_write'] ?? 0) > 60) {
-                db()->prepare('UPDATE users SET last_seen_at = NOW(), updated_at = updated_at WHERE id = ?')
-                    ->execute([$user['id']]);
-                $_SESSION['last_seen_write'] = time();
-            }
-        } else {
-            $_SESSION = [];
-            session_regenerate_id(true);
-            $_SESSION['flash'][] = ['type' => 'error', 'message' => 'Akun Anda tidak aktif lagi. Hubungi administrator.'];
-        }
-    }
-
-    return $cached;
+    return is_logged_in()
+        && isset($_SESSION['role'])
+        && $_SESSION['role'] === $role;
 }
 
+// Require specific role
+function require_role(array $allowedRoles): void
+{
+    require_login();
+
+    if (!in_array($_SESSION['role'] ?? '', $allowedRoles, true)) {
+        http_response_code(403);
+        exit('403 - Akses ditolak.');
+    }
+}

@@ -1,146 +1,372 @@
-<?php
 
-declare(strict_types=1);
+<?php
+/**
+ * IT Helpdesk - Edit Ticket
+ */
 
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../config/database.php';
 
-$user = current_user();
-if ($user === null) {
-    $_SESSION['flash'][] = ['type' => 'warning', 'message' => 'Silakan masuk untuk melanjutkan.'];
-    header('Location: /auth/login.php');
-    exit;
+start_secure_session();
+require_login();
+
+$userId = (int) $_SESSION['user_id'];
+$role = $_SESSION['role'] ?? 'user';
+$isAdmin = ($role === 'admin');
+
+$ticketId = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT);
+
+if (!$ticketId) {
+    http_response_code(400);
+    exit('Invalid ticket ID.');
 }
 
-$id     = filter_var($_GET['id'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
-$ticket = $id !== null ? find_accessible_ticket($id) : null;
+$error = '';
+$success = '';
 
-if ($ticket === null) {
-    abort(404, 'Tiket tidak ditemukan', 'Tiket ini tidak ada atau Anda tidak memiliki akses.');
-}
-$staff   = in_array($user['role'], ['admin', 'technician'], true);
-$isOwner = (int) $ticket['user_id'] === $user['id'];
-if (!$staff && !($isOwner && in_array($ticket['status'], ACTIVE_STATUSES, true))) {
-    abort(403, 'Tiket tidak dapat diedit', 'Tiket yang sudah selesai atau ditutup hanya dapat diubah oleh tim IT.');
+function e($value) {
+    return htmlspecialchars((string) ($value ?? ''), ENT_QUOTES, 'UTF-8');
 }
 
-$ticketId    = (int) $ticket['id'];
-$stmt = db()->prepare(
-    'SELECT id, original_name, size_bytes FROM attachments WHERE ticket_id = ? AND message_id IS NULL ORDER BY id'
-);
-$stmt->execute([$ticketId]);
-$attachments = $stmt->fetchAll();
-$removeIds   = [];
-$errors      = [];
-$form = [
-    'title'       => $ticket['title'],
-    'category_id' => (int) $ticket['category_id'],
-    'priority'    => $ticket['priority'],
-    'description' => $ticket['description'],
-];
+// Generate CSRF token
+if (empty($_SESSION['csrf_token'])) {
+    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+}
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    [$data, $errors] = validate_ticket_input((int) $ticket['category_id']);
-    $form = array_merge($form, $data, ['category_id' => $data['category_id'] ?? 0]);
+// Get ticket data
+try {
+    $stmt = $pdo->prepare("
+        SELECT *
+        FROM tickets
+        WHERE id = ?
+    ");
+    $stmt->execute([$ticketId]);
 
-    $existingIds = array_map(static fn ($a) => (int) $a['id'], $attachments);
-    $removeInput = filter_var($_POST['remove_attachments'] ?? [], FILTER_VALIDATE_INT,
-        ['flags' => FILTER_REQUIRE_ARRAY, 'options' => ['min_range' => 1]]);
-    $removeIds   = array_values(array_intersect(array_filter((array) $removeInput), $existingIds));
+    $ticket = $stmt->fetch(PDO::FETCH_ASSOC);
 
-    $files = uploaded_files('attachments');
-    [$validFiles, $fileErrors] = validate_attachments($files, count($attachments) - count($removeIds));
-    if ($fileErrors) {
-        $errors['attachments'] = implode(' ', $fileErrors);
-    } elseif ($errors && $files) {
-        $errors['attachments'] = 'Pilih ulang lampiran setelah memperbaiki formulir.';
+    if (!$ticket) {
+        http_response_code(404);
+        exit('Ticket not found.');
     }
 
-    if (!$errors) {
-        $labels  = ['title' => 'judul', 'category_id' => 'kategori', 'priority' => 'prioritas', 'description' => 'deskripsi'];
-        $changed = [];
-        foreach ($labels as $field => $label) {
-            if ((string) $data[$field] !== (string) $ticket[$field]) {
-                $changed[] = $label;
+    // Check authorization: owner or admin only
+    if (!$isAdmin && (int) $ticket['user_id'] !== $userId) {
+        http_response_code(403);
+        exit('You are not authorized to edit this ticket.');
+    }
+
+    // Get categories
+    $categoryStmt = $pdo->query("
+        SELECT id, name
+        FROM categories
+        ORDER BY name ASC
+    ");
+
+    $categories = $categoryStmt->fetchAll(PDO::FETCH_ASSOC);
+
+} catch (PDOException $e) {
+    error_log($e->getMessage());
+    http_response_code(500);
+    exit('Failed to load ticket data.');
+}
+
+// Process form submission
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+
+    // Validate CSRF token
+    if (
+        !isset($_POST['csrf_token']) ||
+        !hash_equals($_SESSION['csrf_token'], $_POST['csrf_token'])
+    ) {
+        $error = 'Invalid security token. Please try again.';
+    } else {
+
+        $title = trim($_POST['title'] ?? '');
+        $categoryId = filter_input(INPUT_POST, 'category_id', FILTER_VALIDATE_INT);
+        $priority = $_POST['priority'] ?? '';
+        $description = trim($_POST['description'] ?? '');
+
+        $allowedPriorities = ['Low', 'Medium', 'High'];
+
+        if (
+            $title === '' ||
+            !$categoryId ||
+            $description === '' ||
+            !in_array($priority, $allowedPriorities, true)
+        ) {
+            $error = 'Please complete all fields correctly.';
+        } else {
+
+            try {
+                // Verify category exists
+                $checkCategory = $pdo->prepare("
+                    SELECT id FROM categories WHERE id = ?
+                ");
+                $checkCategory->execute([$categoryId]);
+
+                if (!$checkCategory->fetch()) {
+                    $error = 'Invalid category selected.';
+                } else {
+
+                    // Update ticket
+                    $update = $pdo->prepare("
+                        UPDATE tickets
+                        SET title = ?,
+                            category_id = ?,
+                            priority = ?,
+                            description = ?,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                    ");
+
+                    $update->execute([
+                        $title,
+                        $categoryId,
+                        $priority,
+                        $description,
+                        $ticketId
+                    ]);
+
+                    // Regenerate CSRF token
+                    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+
+                    header("Location: detail.php?id=" . $ticketId);
+                    exit;
+                }
+
+            } catch (PDOException $e) {
+                error_log($e->getMessage());
+                $error = 'Failed to update ticket.';
             }
         }
-        if ($removeIds || $validFiles) {
-            $changed[] = 'lampiran';
-        }
-
-        if (!$changed) {
-            $_SESSION['flash'][] = ['type' => 'info', 'message' => 'Tidak ada perubahan yang disimpan.'];
-            header('Location: ' . '/tickets/detail.php?id=' . $ticketId);
-            exit;
-        }
-
-        $pdo = db();
-        $pdo->beginTransaction();
-        try {
-            $pdo->prepare(
-                'UPDATE tickets SET title = ?, category_id = ?, priority = ?, description = ?,
-                        due_at = created_at + INTERVAL ? HOUR, updated_at = NOW()
-                 WHERE id = ?'
-            )->execute([$data['title'], $data['category_id'], $data['priority'], $data['description'],
-                        PRIORITY_SLA_HOURS[$data['priority']], $ticketId]);
-
-            save_attachments($validFiles, $ticketId, null, $user['id']);
-            db()->prepare('INSERT INTO ticket_events (ticket_id, user_id, type, old_value, new_value) VALUES (?, ?, ?, ?, ?)')->execute([$ticketId, $user['id'], 'edited', null, mb_substr(implode(', ', $changed), 0, 100)]);
-            $pdo->commit();
-        } catch (Throwable $e) {
-            $pdo->rollBack();
-            throw $e;
-        }
-        delete_attachments($ticketId, $removeIds);
-
-        $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Perubahan tiket ' . ticket_number($ticket) . ' berhasil disimpan.'];
-        header('Location: ' . '/tickets/detail.php?id=' . $ticketId);
-        exit;
     }
+
+    // Preserve submitted values
+    $ticket['title'] = $title;
+    $ticket['category_id'] = $categoryId;
+    $ticket['priority'] = $priority;
+    $ticket['description'] = $description;
 }
-
-$stmt = db()->prepare('SELECT id, name, is_active FROM categories WHERE is_active = 1 OR id = ? ORDER BY name');
-$stmt->execute([$ticket['category_id']]);
-$categories  = $stmt->fetchAll();
-$formAction  = '/tickets/edit.php?id=' . $ticketId;
-$submitLabel = 'Simpan perubahan';
-$submitIcon  = 'check-white-18';
-$cancelUrl   = '/tickets/detail.php?id=' . $ticketId;
-$footerNote  = 'Terakhir diperbarui ' . format_datetime($ticket['updated_at']);
-
-$pageTitle = 'Edit tiket';
-$crumb     = 'Edit ' . ticket_number($ticket);
-$activeNav = 'tickets';
-require __DIR__ . '/../includes/header.php';
 ?>
 
-<section class="page-header">
-    <div class="page-intro">
-        <h1 class="page-title">Edit tiket</h1>
-        <p class="page-subtitle">Perbarui informasi <?= e(ticket_number($ticket)) ?> agar tim IT dapat menangani kendala dengan tepat.</p>
-    </div>
-</section>
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-<div class="row">
-    <?php require __DIR__ . '/../includes/ticket-form.php'; ?>
+    <title>Edit Ticket | HelpDesk+</title>
 
-    <aside class="col col-300">
-        <section class="panel">
-            <h2 class="panel-title">Tiket yang diedit</h2>
-            <a class="meta-strong" href="/tickets/detail.php?id=<?= e($ticketId) ?>"><?= e(ticket_number($ticket)) ?></a>
-            <?= status_badge($ticket['status']) ?>
-            <hr class="divider">
-            <p class="meta-label">Pemilik tiket</p>
-            <div class="person">
-                <?= avatar_html($ticket['owner_photo'], $ticket['owner_name'], 36) ?>
-                <span class="person-name"><?= e($ticket['owner_name']) ?></span>
+    <link rel="stylesheet" href="../assets/css/auth.css">
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            background: #f5f7fb;
+            font-family: Inter, Arial, sans-serif;
+            color: #192b4d;
+        }
+
+        .topbar {
+            background: #1b2e55;
+            color: white;
+            padding: 20px 6%;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .brand {
+            font-size: 25px;
+            font-weight: 600;
+        }
+
+        .topbar a {
+            color: white;
+            text-decoration: none;
+            margin-left: 20px;
+        }
+
+        .container {
+            max-width: 850px;
+            margin: 45px auto;
+            padding: 0 25px;
+        }
+
+        .back-link {
+            display: inline-block;
+            color: #3458a5;
+            text-decoration: none;
+            margin-bottom: 25px;
+        }
+
+        h1 {
+            margin-bottom: 8px;
+        }
+
+        .subtitle {
+            color: #718096;
+            margin-bottom: 25px;
+        }
+
+        .form-card {
+            background: white;
+            padding: 35px;
+            border-radius: 12px;
+            box-shadow: 0 2px 12px rgba(0,0,0,0.04);
+        }
+
+        .form-group {
+            margin-bottom: 22px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 9px;
+            font-weight: 600;
+        }
+
+        input, select, textarea {
+            width: 100%;
+            padding: 13px;
+            border: 1px solid #e0e5ef;
+            border-radius: 8px;
+            font-size: 14px;
+            font-family: inherit;
+        }
+
+        textarea {
+            min-height: 140px;
+            resize: vertical;
+        }
+
+        .btn-primary {
+            width: 100%;
+            padding: 14px;
+            background: #3458a5;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .alert-error {
+            background: #ffeded;
+            color: #b91c1c;
+            padding: 14px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+    </style>
+</head>
+
+<body>
+
+<header class="topbar">
+    <div class="brand">🎧 HelpDesk+</div>
+
+    <nav>
+        <a href="index.php">Tickets</a>
+        <a href="../profile/index.php">Profile</a>
+        <a href="../auth/logout.php">Logout</a>
+    </nav>
+</header>
+
+<main class="container">
+
+    <a href="detail.php?id=<?= (int) $ticketId ?>" class="back-link">
+        ← Back to Ticket Detail
+    </a>
+
+    <h1>Edit Ticket</h1>
+    <p class="subtitle">Perbarui informasi laporan bantuan IT kamu.</p>
+
+    <section class="form-card">
+
+        <?php if ($error): ?>
+            <div class="alert-error">
+                <?= e($error) ?>
             </div>
-            <p class="meta-label">Dibuat <?= e(format_datetime($ticket['created_at'])) ?> WIB</p>
-        </section>
+        <?php endif; ?>
 
-        <?php require __DIR__ . '/../includes/ticket-guide.php'; ?>
+        <form method="POST">
 
-        <?= message_box('blue', 'Perubahan tercatat', 'Perubahan informasi tiket akan ditambahkan ke riwayat.') ?>
-    </aside>
-</div>
+            <input
+                type="hidden"
+                name="csrf_token"
+                value="<?= e($_SESSION['csrf_token']) ?>"
+            >
 
-<?php require __DIR__ . '/../includes/footer.php'; ?>
+            <div class="form-group">
+                <label for="title">Judul Masalah</label>
+
+                <input
+                    type="text"
+                    id="title"
+                    name="title"
+                    value="<?= e($ticket['title']) ?>"
+                    required
+                >
+            </div>
+
+            <div class="form-group">
+                <label for="category_id">Kategori</label>
+
+                <select id="category_id" name="category_id" required>
+                    <option value="">Pilih kategori</option>
+
+                    <?php foreach ($categories as $category): ?>
+                        <option
+                            value="<?= (int) $category['id'] ?>"
+                            <?= (int) $ticket['category_id'] === (int) $category['id'] ? 'selected' : '' ?>
+                        >
+                            <?= e($category['name']) ?>
+                        </option>
+                    <?php endforeach; ?>
+
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="priority">Prioritas</label>
+
+                <select id="priority" name="priority" required>
+                    <?php foreach (['Low', 'Medium', 'High'] as $p): ?>
+                        <option
+                            value="<?= e($p) ?>"
+                            <?= $ticket['priority'] === $p ? 'selected' : '' ?>
+                        >
+                            <?= e($p) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="description">Deskripsi Masalah</label>
+
+                <textarea
+                    id="description"
+                    name="description"
+                    required
+                ><?= e($ticket['description']) ?></textarea>
+            </div>
+
+            <button type="submit" class="btn-primary">
+                Save Changes
+            </button>
+
+        </form>
+
+    </section>
+
+</main>
+
+</body>
+</html>
