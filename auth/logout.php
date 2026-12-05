@@ -1,16 +1,27 @@
 <?php
+session_start();
 
-declare(strict_types=1);
+// Menghapus seluruh data session
+$_SESSION = [];
 
-require_once __DIR__ . '/../includes/auth.php';
+// Menghapus session cookie
+if (ini_get("session.use_cookies")) {
+    $params = session_get_cookie_params();
 
-if (!($_SERVER['REQUEST_METHOD'] === 'POST')) {
-    header('Location: /');
-    exit;
+    setcookie(
+        session_name(),
+        '',
+        time() - 42000,
+        $params["path"],
+        $params["domain"],
+        $params["secure"],
+        $params["httponly"]
+    );
 }
 
-$_SESSION = [];
-session_regenerate_id(true);
-$_SESSION['flash'][] = ['type' => 'success', 'message' => 'Anda telah keluar dari akun.'];
-header('Location: /auth/login.php');
+// Mengakhiri session
+session_destroy();
+
+// Redirect ke halaman login
+header("Location: /auth/login.php");
 exit;

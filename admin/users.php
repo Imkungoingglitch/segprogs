@@ -1,218 +1,401 @@
+
 <?php
+/**
+ * IT Helpdesk - Manage Users
+ *
+ * Admin authorization, role management,
+ * account activation, and CSRF protection
+ */
 
-declare(strict_types=1);
-
+require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/auth.php';
 
-$admin = current_user();
-if ($admin === null) {
-    $_SESSION['flash'][] = ['type' => 'warning', 'message' => 'Silakan masuk untuk melanjutkan.'];
-    header('Location: /auth/login.php');
-    exit;
-}
-if ($admin['role'] !== 'admin') {
-    abort(403);
-}
+start_secure_session();
+require_role(['admin']);
 
-const USERS_PER_PAGE = 10;
+$currentUserId = (int) $_SESSION['user_id'];
 
-$search = mb_substr(trim($_GET['q'] ?? ''), 0, 100);
-$role   = trim($_GET['role'] ?? '');
-$role   = array_key_exists($role, USER_ROLES) ? $role : '';
-$status = trim($_GET['status'] ?? '');
-$status = in_array($status, ['active', 'inactive'], true) ? $status : '';
-$page   = filter_var($_GET['page'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: 1;
-$filterQuery = ['q' => $search, 'role' => $role, 'status' => $status];
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $id = filter_var($_POST['id'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
-    if (($_POST['action'] ?? '') !== 'toggle_active' || $id === null) {
-        abort(400);
-    }
-
-    $stmt = db()->prepare('SELECT id, name, is_active FROM users WHERE id = ?');
-    $stmt->execute([$id]);
-    $target = $stmt->fetch();
-
-    if (!$target) {
-        $_SESSION['flash'][] = ['type' => 'error', 'message' => 'Pengguna tidak ditemukan.'];
-    } elseif ((int) $target['id'] === $admin['id']) {
-        $_SESSION['flash'][] = ['type' => 'error', 'message' => 'Anda tidak dapat menonaktifkan akun Anda sendiri.'];
-    } else {
-        $newStatus = (int) $target['is_active'] === 1 ? 0 : 1;
-        db()->prepare('UPDATE users SET is_active = ? WHERE id = ?')->execute([$newStatus, $target['id']]);
-        if ($newStatus === 0) {
-            db()->prepare('DELETE FROM password_resets WHERE user_id = ?')->execute([$target['id']]);
-        }
-        $_SESSION['flash'][] = ['type' => 'success', 'message' => $target['name'] . ($newStatus ? ' telah diaktifkan.' : ' telah dinonaktifkan.')];
-    }
-    header('Location: ' . rtrim('/admin/users.php?' . http_build_query(array_filter($filterQuery + ['page' => $page > 1 ? $page : null])), '?'));
-    exit;
-}
-
-$where  = [];
-$params = [];
-if ($search !== '') {
-    $where[]  = '(name LIKE ? OR email LIKE ?)';
-    $params[] = '%' . addcslashes($search, '%_\\') . '%';
-    $params[] = '%' . addcslashes($search, '%_\\') . '%';
-}
-if ($role !== '') {
-    $where[]  = 'role = ?';
-    $params[] = $role;
-}
-if ($status !== '') {
-    $where[]  = 'is_active = ?';
-    $params[] = $status === 'active' ? 1 : 0;
-}
-$whereSql = $where ? ' WHERE ' . implode(' AND ', $where) : '';
-
-$stmt = db()->prepare('SELECT COUNT(*) FROM users' . $whereSql);
-$stmt->execute($params);
-$total      = (int) $stmt->fetchColumn();
-$totalPages = max(1, (int) ceil($total / USERS_PER_PAGE));
-$page       = min($page, $totalPages);
-$offset     = ($page - 1) * USERS_PER_PAGE;
-
-$stmt = db()->prepare(
-    'SELECT id, name, email, role, department, photo, is_active, last_seen_at FROM users' . $whereSql
-    . ' ORDER BY is_active DESC, FIELD(role, \'admin\', \'technician\', \'user\'), name LIMIT ? OFFSET ?'
+// Verify current account authorization
+$stmt = $pdo->prepare(
+    "SELECT role, is_active FROM users WHERE id = ?"
 );
-$position = 1;
-foreach ([...$params, USERS_PER_PAGE, $offset] as $value) {
-    $stmt->bindValue($position++, $value, is_int($value) ? PDO::PARAM_INT : PDO::PARAM_STR);
+
+$stmt->execute([$currentUserId]);
+$admin = $stmt->fetch();
+
+if (!$admin || $admin['role'] !== 'admin' || !$admin['is_active']) {
+    http_response_code(403);
+    exit('Akses ditolak.');
 }
-$stmt->execute();
+
+$error = '';
+$success = $_SESSION['user_success'] ?? '';
+unset($_SESSION['user_success']);
+
+function escape($value): string
+{
+    return htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8');
+}
+
+// Process user update
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+
+    $token = $_POST['csrf_token'] ?? null;
+
+    if (!is_string($token) || !validate_csrf_token($token)) {
+        http_response_code(403);
+        exit('Permintaan tidak valid.');
+    }
+
+    $id = filter_input(INPUT_POST, 'id', FILTER_VALIDATE_INT);
+    $role = $_POST['role'] ?? '';
+    $status = $_POST['is_active'] ?? '';
+
+    $allowedRoles = ['user', 'it_staff', 'admin'];
+
+    try {
+
+        if (!$id || $id < 1) {
+            throw new RuntimeException('ID pengguna tidak valid.');
+        }
+
+        if (!in_array($role, $allowedRoles, true)) {
+            throw new RuntimeException('Role tidak valid.');
+        }
+
+        if (!in_array($status, ['0', '1'], true)) {
+            throw new RuntimeException('Status tidak valid.');
+        }
+
+        $isActive = (int) $status;
+
+        // Prevent admin from disabling or demoting own account
+        if ($id === $currentUserId) {
+
+            if ($role !== 'admin' || $isActive !== 1) {
+                throw new RuntimeException(
+                    'Admin tidak dapat mengubah role atau menonaktifkan akun sendiri.'
+                );
+            }
+        }
+
+        $stmt = $pdo->prepare(
+            "SELECT id FROM users WHERE id = ?"
+        );
+
+        $stmt->execute([$id]);
+
+        if (!$stmt->fetch()) {
+            throw new RuntimeException('Pengguna tidak ditemukan.');
+        }
+
+        // Update role and account status
+        $stmt = $pdo->prepare(
+            "UPDATE users
+             SET role = ?, is_active = ?
+             WHERE id = ?"
+        );
+
+        $stmt->execute([
+            $role,
+            $isActive,
+            $id
+        ]);
+
+        $_SESSION['user_success'] =
+            'Data pengguna berhasil diperbarui.';
+
+        header('Location: users.php');
+        exit;
+
+    } catch (PDOException $e) {
+
+        error_log($e->getMessage());
+        $error = 'Gagal memperbarui data pengguna.';
+
+    } catch (RuntimeException $e) {
+
+        $error = $e->getMessage();
+    }
+}
+
+// Get all users
+$stmt = $pdo->query(
+    "SELECT id, name, email, role, department,
+            position, is_active, created_at
+     FROM users
+     ORDER BY id DESC"
+);
+
 $users = $stmt->fetchAll();
 
-$roleCounts = array_fill_keys(array_keys(USER_ROLES), 0);
-foreach (db()->query('SELECT role, COUNT(*) AS n FROM users GROUP BY role')->fetchAll() as $row) {
-    $roleCounts[$row['role']] = (int) $row['n'];
-}
-
-$pageTitle = 'Kelola pengguna';
-$crumb     = 'Pengguna';
-$activeNav = 'users';
-require __DIR__ . '/../includes/header.php';
+$csrfToken = generate_csrf_token();
 ?>
 
-<section class="page-header">
-    <div class="page-intro">
-        <p class="eyebrow">ADMINISTRASI</p>
-        <h1 class="page-title">Kelola pengguna</h1>
-        <p class="page-subtitle">Kelola akun, peran, dan akses pengguna ke layanan IT perusahaan.</p>
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <title>Manage Users - HelpDesk+</title>
+
+    <style>
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #f2f5f9;
+            color: #1d2b4e;
+        }
+
+        nav {
+            background: #1d2b4e;
+            color: white;
+            padding: 24px 7%;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 15px;
+        }
+
+        nav a {
+            color: white;
+            text-decoration: none;
+            margin-left: 20px;
+        }
+
+        main {
+            max-width: 1250px;
+            margin: 40px auto;
+            padding: 20px;
+        }
+
+        .card {
+            background: white;
+            border-radius: 12px;
+            padding: 25px;
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            text-align: left;
+            padding: 16px;
+            border-bottom: 1px solid #e6eaf0;
+        }
+
+        th {
+            background: #f5f7fa;
+            color: #64748b;
+        }
+
+        select {
+            padding: 9px;
+            border: 1px solid #dbe1eb;
+            border-radius: 6px;
+            background: white;
+            color: #1d2b4e;
+        }
+
+        button {
+            background: #40549b;
+            color: white;
+            padding: 10px 15px;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+        }
+
+        .success {
+            background: #e5f5e9;
+            color: #23743c;
+            padding: 15px;
+            border-radius: 7px;
+            margin-bottom: 20px;
+        }
+
+        .error {
+            background: #fdeaea;
+            color: #b52c2c;
+            padding: 15px;
+            border-radius: 7px;
+            margin-bottom: 20px;
+        }
+
+        .active { color: #238443; }
+        .inactive { color: #dc3545; }
+
+        .user-form {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        small {
+            color: #64748b;
+        }
+    </style>
+
+</head>
+
+<body>
+
+<nav>
+
+    <strong>🎧 HelpDesk+</strong>
+
+    <div>
+        <a href="/tickets/index.php">Tickets</a>
+        <a href="/admin/categories.php">Categories</a>
+        <a href="/admin/users.php">Users</a>
+        <a href="/profile/index.php">Profile</a>
     </div>
-    <a class="btn btn-primary" href="/admin/user-edit.php"><?= icon('user-plus-white-18') ?>Tambah pengguna</a>
-</section>
 
-<section class="metrics">
-    <div class="panel metric"><div class="metric-row"><span class="metric-label">Total pengguna</span><span class="metric-value"><?= e(array_sum($roleCounts)) ?></span></div></div>
-    <?php foreach (USER_ROLES as $key => $label): ?>
-        <div class="panel metric"><div class="metric-row"><span class="metric-label"><?= e($label) ?></span><span class="metric-value"><?= e($roleCounts[$key]) ?></span></div></div>
-    <?php endforeach; ?>
-</section>
+</nav>
 
-<section class="panel panel-md">
-    <form method="GET" action="/admin/users.php" class="filters" data-autosubmit>
-        <label class="search grow">
-            <?= icon('search-gray-18') ?>
-            <span class="visually-hidden">Cari pengguna</span>
-            <input type="search" name="q" value="<?= e($search) ?>" maxlength="100" placeholder="Cari nama atau email pengguna...">
-        </label>
-        <div class="field filter-200">
-            <label class="label" for="f-role">Peran</label>
-            <select class="input" id="f-role" name="role">
-                <option value="">Semua peran</option>
-                <?php foreach (USER_ROLES as $key => $label): ?>
-                    <option value="<?= e($key) ?>"<?= $role === $key ? ' selected' : '' ?>><?= e($label) ?></option>
-                <?php endforeach; ?>
-            </select>
-        </div>
-        <div class="field filter-170">
-            <label class="label" for="f-status">Status akun</label>
-            <select class="input" id="f-status" name="status">
-                <option value="">Semua status</option>
-                <option value="active"<?= $status === 'active' ? ' selected' : '' ?>>Aktif</option>
-                <option value="inactive"<?= $status === 'inactive' ? ' selected' : '' ?>>Nonaktif</option>
-            </select>
-        </div>
-        <noscript><button type="submit" class="btn btn-secondary">Terapkan</button></noscript>
-    </form>
+<main>
 
-    <?php if (!$users): ?>
-        <p class="empty">Tidak ada pengguna yang cocok.</p>
-    <?php else: ?>
-        <div class="table-wrap">
-            <table class="table table-compact">
-                <thead>
-                    <tr>
-                        <th>PENGGUNA</th>
-                        <th class="w-185">DEPARTEMEN</th>
-                        <th class="w-130">PERAN</th>
-                        <th class="w-100">STATUS</th>
-                        <th class="w-120">AKTIVITAS TERAKHIR</th>
-                        <th class="w-54">AKSI</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <?php foreach ($users as $row): ?>
-                        <?php $isSelf = (int) $row['id'] === $admin['id']; $active = (int) $row['is_active'] === 1; ?>
-                        <tr>
-                            <td>
-                                <div class="person">
-                                    <?= avatar_html($row['photo'], $row['name'], 36) ?>
-                                    <span class="person-text">
-                                        <span class="person-name"><?= e($row['name']) ?><?= $isSelf ? ' (Anda)' : '' ?></span>
-                                        <span class="cell-meta"><?= e($row['email']) ?></span>
-                                    </span>
-                                </div>
-                            </td>
-                            <td><?= e($row['department']) ?></td>
-                            <td class="<?= $row['role'] === 'admin' ? 'role-admin' : '' ?>"><?= e((USER_ROLES[$row['role']] ?? $row['role'])) ?></td>
-                            <td><?= $active ? badge('Aktif', 'green') : badge('Nonaktif', 'gray') ?></td>
-                            <td class="cell-muted"><?= e($row['last_seen_at'] ? format_day_time($row['last_seen_at']) : 'Belum pernah') ?></td>
-                            <td>
-                                <div class="cell-actions">
-                                    <a href="/admin/user-edit.php?id=<?= e($row['id']) ?>" title="Edit pengguna" aria-label="Edit <?= e($row['name']) ?>"><?= icon('pencil-blue-16') ?></a>
-                                    <?php if (!$isSelf): ?>
-                                        <details class="row-menu">
-                                            <summary aria-label="Aksi lain untuk <?= e($row['name']) ?>"><?= icon('ellipsis-gray-16') ?></summary>
-                                            <div class="dropdown">
-                                                <form method="POST" action="<?= e(rtrim('/admin/users.php?' . http_build_query(array_filter($filterQuery + ['page' => $page > 1 ? $page : null])), '?')) ?>"
-                                                      data-confirm="<?= $active ? 'Nonaktifkan' : 'Aktifkan' ?> akun <?= e($row['name']) ?>?">
-                                                    <?= csrf_field() ?>
-                                                    <input type="hidden" name="action" value="toggle_active">
-                                                    <input type="hidden" name="id" value="<?= e($row['id']) ?>">
-                                                    <button type="submit"><?= $active ? 'Nonaktifkan akun' : 'Aktifkan akun' ?></button>
-                                                </form>
-                                            </div>
-                                        </details>
-                                    <?php endif; ?>
-                                </div>
-                            </td>
-                        </tr>
-                    <?php endforeach; ?>
-                </tbody>
-            </table>
-        </div>
+    <h1>Manage Users</h1>
+
+    <p>Kelola role dan status akun pengguna HelpDesk+.</p>
+
+    <?php if ($success): ?>
+        <div class="success"><?= escape($success) ?></div>
     <?php endif; ?>
 
-    <div class="table-footer">
-        <span>Menampilkan <?= e($total === 0 ? 0 : $offset + 1) ?>–<?= e($offset + count($users)) ?> dari <?= e($total) ?> pengguna</span>
-        <div class="actions">
-            <?php if ($page > 1): ?>
-                <a class="btn btn-secondary" href="<?= e(rtrim('/admin/users.php?' . http_build_query(array_filter($filterQuery + ['page' => $page - 1])), '?')) ?>">Sebelumnya</a>
-            <?php endif; ?>
-            <?php if ($page < $totalPages): ?>
-                <a class="btn btn-secondary" href="<?= e(rtrim('/admin/users.php?' . http_build_query(array_filter($filterQuery + ['page' => $page + 1])), '?')) ?>">Berikutnya</a>
-            <?php endif; ?>
-        </div>
+    <?php if ($error): ?>
+        <div class="error"><?= escape($error) ?></div>
+    <?php endif; ?>
+
+    <div class="card">
+
+        <h2>User List (<?= count($users) ?>)</h2>
+
+        <table>
+
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Name & Email</th>
+                    <th>Department</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                    <th>Manage User</th>
+                </tr>
+            </thead>
+
+            <tbody>
+
+                <?php foreach ($users as $user): ?>
+
+                    <tr>
+
+                        <td><?= (int) $user['id'] ?></td>
+
+                        <td>
+                            <strong><?= escape($user['name']) ?></strong>
+
+                            <br>
+
+                            <small><?= escape($user['email']) ?></small>
+                        </td>
+
+                        <td>
+                            <?= escape($user['department'] ?? '-') ?>
+                        </td>
+
+                        <td>
+                            <?= escape(ucfirst($user['role'])) ?>
+                        </td>
+
+                        <td class="<?= $user['is_active'] ? 'active' : 'inactive' ?>">
+                            <?= $user['is_active'] ? 'Active' : 'Inactive' ?>
+                        </td>
+
+                        <td>
+
+                            <?php if ((int) $user['id'] === $currentUserId): ?>
+
+                                <small>Current Account</small>
+
+                            <?php else: ?>
+
+                                <form method="POST"
+                                      action="users.php"
+                                      class="user-form"
+                                      onsubmit="return confirm('Simpan perubahan pengguna ini?');">
+
+                                    <input type="hidden" name="csrf_token"
+                                           value="<?= escape($csrfToken) ?>">
+
+                                    <input type="hidden" name="id"
+                                           value="<?= (int) $user['id'] ?>">
+
+                                    <select name="role" required>
+
+                                        <option value="user"
+                                            <?= $user['role'] === 'user' ? 'selected' : '' ?>>
+                                            User
+                                        </option>
+
+                                        <option value="it_staff"
+                                            <?= $user['role'] === 'it_staff' ? 'selected' : '' ?>>
+                                            IT Staff
+                                        </option>
+
+                                        <option value="admin"
+                                            <?= $user['role'] === 'admin' ? 'selected' : '' ?>>
+                                            Admin
+                                        </option>
+
+                                    </select>
+
+                                    <select name="is_active" required>
+
+                                        <option value="1"
+                                            <?= $user['is_active'] ? 'selected' : '' ?>>
+                                            Active
+                                        </option>
+
+                                        <option value="0"
+                                            <?= !$user['is_active'] ? 'selected' : '' ?>>
+                                            Inactive
+                                        </option>
+
+                                    </select>
+
+                                    <button type="submit">
+                                        Save
+                                    </button>
+
+                                </form>
+
+                            <?php endif; ?>
+
+                        </td>
+
+                    </tr>
+
+                <?php endforeach; ?>
+
+            </tbody>
+
+        </table>
+
     </div>
-</section>
 
-<div class="metrics">
-    <?= message_box('blue', 'Akses sesuai peran', 'Administrator mengelola sistem. Teknisi menangani tiket. Karyawan membuat dan memantau tiketnya.') ?>
-    <?= message_box('blue', 'Nonaktifkan tanpa menghapus riwayat', 'Akun nonaktif tidak dapat masuk. Tiket dan percakapan pengguna tetap tersimpan.') ?>
-</div>
+</main>
 
-<?php require __DIR__ . '/../includes/footer.php'; ?>
+</body>
+
+</html>

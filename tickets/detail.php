@@ -1,387 +1,524 @@
 <?php
-
-declare(strict_types=1);
+/**
+ * BantuIT - Ticket Detail
+ */
 
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../config/database.php';
 
-$user = current_user();
-if ($user === null) {
-    $_SESSION['flash'][] = ['type' => 'warning', 'message' => 'Silakan masuk untuk melanjutkan.'];
-    header('Location: /auth/login.php');
+start_secure_session();
+require_login();
+
+// Generate CSRF token for ticket deletion
+if (empty($_SESSION['ticket_delete_csrf'])) {
+    $_SESSION['ticket_delete_csrf'] = bin2hex(random_bytes(32));
+}
+
+$userId = (int) $_SESSION['user_id'];
+$role = $_SESSION['role'] ?? 'user';
+
+$isStaff = in_array($role, ['admin', 'it_staff'], true);
+
+$ticketId = filter_input(INPUT_GET, 'id', FILTER_VALIDATE_INT);
+
+if (!$ticketId || $ticketId < 1) {
+    header('Location: index.php');
     exit;
 }
 
-$id     = filter_var($_GET['id'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
-$ticket = $id !== null ? find_accessible_ticket($id) : null;
+$error = '';
+$ticket = null;
 
-if ($ticket === null) {
-    abort(404, 'Tiket tidak ditemukan', 'Tiket ini tidak ada atau Anda tidak memiliki akses.');
-}
+try {
+    $sql = "
+        SELECT
+            t.id,
+            t.user_id,
+            t.ticket_code,
+            t.title,
+            t.description,
+            t.priority,
+            t.status,
+            t.created_at,
+            t.updated_at,
+            c.name AS category_name,
+            u.name AS user_name,
+            u.email AS user_email,
+            assigned.name AS assigned_name
+        FROM tickets t
+        LEFT JOIN categories c ON t.category_id = c.id
+        LEFT JOIN users u ON t.user_id = u.id
+        LEFT JOIN users assigned ON t.assigned_to = assigned.id
+        WHERE t.id = ?
+    ";
 
-$ticketId = (int) $ticket['id'];
-$self     = '/tickets/detail.php?id=' . $ticketId;
-$errors   = [];
-$reply    = '';
-
-$staff      = in_array($user['role'], ['admin', 'technician'], true);
-$isOwner    = (int) $ticket['user_id'] === $user['id'];
-$isActive   = in_array($ticket['status'], ACTIVE_STATUSES, true);
-$canEdit    = $staff || ($isOwner && $isActive);
-$canDelete  = $user['role'] === 'admin' || ($isOwner && $ticket['status'] === 'open');
-$canReply   = $ticket['status'] !== 'closed' && ($staff || $isOwner);
-$canResolve = $isActive && ($staff || $isOwner);
-$canReopen  = ($ticket['status'] === 'resolved' && ($staff || $isOwner)) || ($ticket['status'] === 'closed' && $staff);
-$staffList  = $staff
-    ? db()->query("SELECT id, name, job_title, role FROM users WHERE role IN ('admin', 'technician') AND is_active = 1 ORDER BY name")->fetchAll()
-    : [];
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action = trim($_POST['action'] ?? '');
-
-    switch ($action) {
-        case 'reply':
-            if (!$canReply) {
-                abort(403);
-            }
-            $reply = trim($_POST['body'] ?? '');
-            if (!(mb_strlen($reply) >= 1 && mb_strlen($reply) <= 5000)) {
-                $errors['body'] = 'Balasan harus 1–5000 karakter.';
-            }
-            [$validFiles, $fileErrors] = validate_attachments(uploaded_files('reply_attachments'));
-            if ($fileErrors) {
-                $errors['reply_attachments'] = implode(' ', $fileErrors);
-            }
-            if ($errors) {
-                break;
-            }
-
-            $pdo = db();
-            $pdo->beginTransaction();
-            try {
-                $pdo->prepare('INSERT INTO ticket_messages (ticket_id, user_id, body) VALUES (?, ?, ?)')
-                    ->execute([$ticketId, $user['id'], $reply]);
-                $messageId = (int) $pdo->lastInsertId();
-                save_attachments($validFiles, $ticketId, $messageId, $user['id']);
-                db()->prepare('INSERT INTO ticket_events (ticket_id, user_id, type, old_value, new_value) VALUES (?, ?, ?, ?, ?)')->execute([$ticketId, $user['id'], 'reply', null, null]);
-
-                if ($staff && !$isOwner) {
-                    $pdo->prepare('UPDATE tickets SET first_response_at = COALESCE(first_response_at, NOW()), updated_at = NOW() WHERE id = ?')
-                        ->execute([$ticketId]);
-                } else {
-                    $pdo->prepare('UPDATE tickets SET updated_at = NOW() WHERE id = ?')->execute([$ticketId]);
-                }
-                if ($isOwner && $ticket['status'] === 'waiting') {
-                    change_ticket_status($ticket, 'in_progress', $user['id']);
-                }
-                $pdo->commit();
-            } catch (Throwable $e) {
-                $pdo->rollBack();
-                throw $e;
-            }
-
-            $notifyId = $isOwner ? ($ticket['assigned_to'] !== null ? (int) $ticket['assigned_to'] : null) : (int) $ticket['user_id'];
-            if ($notifyId !== null && $notifyId !== $user['id']) {
-                send_notification($notifyId, 'notify_reply', 'Balasan baru pada ' . ticket_number($ticket));
-            }
-            $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Balasan terkirim.'];
-            header('Location: ' . $self . '#percakapan');
-            exit;
-
-        case 'status':
-            if (!$staff) {
-                abort(403);
-            }
-            $status = trim($_POST['status'] ?? '');
-            if (!array_key_exists($status, TICKET_STATUSES)) {
-                abort(400);
-            }
-            change_ticket_status($ticket, $status, $user['id']);
-            $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Status diperbarui menjadi ' . TICKET_STATUSES[$status] . '.'];
-            header('Location: ' . $self);
-            exit;
-
-        case 'assign':
-            if (!$staff) {
-                abort(403);
-            }
-            $assigneeId = filter_var($_POST['assigned_to'] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) ?: null;
-            $staffIds   = array_map(static fn ($s) => (int) $s['id'], $staffList);
-            if ($assigneeId !== null && !in_array($assigneeId, $staffIds, true)) {
-                abort(400);
-            }
-            if ($assigneeId !== ($ticket['assigned_to'] !== null ? (int) $ticket['assigned_to'] : null)) {
-                assign_ticket($ticket, $assigneeId, $user['id']);
-                if ($assigneeId !== null && $assigneeId !== $user['id']) {
-                    send_notification($assigneeId, 'notify_status', ticket_number($ticket) . ' ditugaskan kepada Anda');
-                }
-            }
-            $_SESSION['flash'][] = ['type' => 'success', 'message' => $assigneeId === null ? 'Penugasan tiket dilepas.' : 'Penanggung jawab tiket diperbarui.'];
-            header('Location: ' . $self);
-            exit;
-
-        case 'resolve':
-            if (!$canResolve) {
-                abort(403);
-            }
-            change_ticket_status($ticket, 'resolved', $user['id']);
-            $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Tiket ditandai selesai.'];
-            header('Location: ' . $self);
-            exit;
-
-        case 'reopen':
-            if (!$canReopen) {
-                abort(403);
-            }
-            change_ticket_status($ticket, 'open', $user['id']);
-            $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Tiket dibuka kembali.'];
-            header('Location: ' . $self);
-            exit;
-
-        default:
-            abort(400);
+    if (!$isStaff) {
+        $sql .= " AND t.user_id = ?";
     }
-}
 
-$stmt = db()->prepare(
-    'SELECT id, message_id, original_name, mime_type, size_bytes, created_at FROM attachments WHERE ticket_id = ? ORDER BY id'
-);
-$stmt->execute([$ticketId]);
-$allAttachments = $stmt->fetchAll();
-$ticketFiles    = array_filter($allAttachments, static fn ($a) => $a['message_id'] === null);
-$messageFiles   = [];
-foreach ($allAttachments as $file) {
-    if ($file['message_id'] !== null) {
-        $messageFiles[(int) $file['message_id']][] = $file;
+    $stmt = $pdo->prepare($sql);
+
+    if ($isStaff) {
+        $stmt->execute([$ticketId]);
+    } else {
+        $stmt->execute([$ticketId, $userId]);
     }
+
+    $ticket = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    if (!$ticket) {
+        http_response_code(404);
+        $error = 'Tiket tidak ditemukan atau kamu tidak memiliki akses.';
+    }
+
+} catch (PDOException $e) {
+    error_log($e->getMessage());
+    http_response_code(500);
+    $error = 'Gagal mengambil detail tiket.';
 }
 
-$stmt = db()->prepare(
-    'SELECT m.id, m.body, m.created_at, m.user_id, u.name, u.photo, u.role
-     FROM ticket_messages m JOIN users u ON u.id = m.user_id
-     WHERE m.ticket_id = ? ORDER BY m.created_at, m.id'
-);
-$stmt->execute([$ticketId]);
-$messages = $stmt->fetchAll();
-
-$stmt = db()->prepare(
-    "SELECT ev.id, ev.type, ev.old_value, ev.new_value, ev.created_at, u.name AS actor_name
-     FROM ticket_events ev LEFT JOIN users u ON u.id = ev.user_id
-     WHERE ev.ticket_id = ? AND ev.type <> 'reply' ORDER BY ev.created_at, ev.id"
-);
-$stmt->execute([$ticketId]);
-$events = $stmt->fetchAll();
-
-$timeline = [];
-foreach ($events as $event) {
-    $timeline[] = ['kind' => 'event', 'at' => $event['created_at'], 'order' => 0, 'data' => $event];
+function e($value) {
+    return htmlspecialchars(
+        (string) ($value ?? '-'),
+        ENT_QUOTES,
+        'UTF-8'
+    );
 }
-foreach ($messages as $message) {
-    $timeline[] = ['kind' => 'message', 'at' => $message['created_at'], 'order' => 1, 'data' => $message];
+
+function statusClass($status) {
+    return match ($status) {
+        'Open' => 'open',
+        'In Progress' => 'progress',
+        'Waiting' => 'waiting',
+        'Resolved' => 'resolved',
+        default => 'default'
+    };
 }
-usort($timeline, static fn ($a, $b) => [$a['at'], $a['order']] <=> [$b['at'], $b['order']]);
 
-[$slaLabel, $slaTone] = sla_state($ticket);
-
-$fileRow = static function (array $file, bool $compact = false): string {
-    $html = '<div class="attachment">' . icon($compact ? 'file-image-blue-18' : 'file-image-blue-24')
-        . '<div class="attachment-info"><span class="attachment-name">' . e($file['original_name']) . '</span>'
-        . '<span class="attachment-meta">' . e(format_bytes((int) $file['size_bytes'])) . ' · Diunggah '
-        . e(format_day_time($file['created_at'])) . '</span></div>'
-        . '<a class="btn btn-secondary" href="/tickets/attachment.php?id=' . e($file['id']) . '">' . icon('download-gray-18') . 'Unduh</a></div>';
-
-    return $html;
-};
-
-$pageTitle = $ticket['title'];
-$crumb     = ticket_number($ticket);
-$activeNav = 'tickets';
-require __DIR__ . '/../includes/header.php';
+function priorityClass($priority) {
+    return match (strtolower((string) $priority)) {
+        'high' => 'high',
+        'medium' => 'medium',
+        'low' => 'low',
+        default => 'default'
+    };
+}
 ?>
 
-<section class="page-header">
-    <div class="page-intro">
-        <h1 class="page-title"><?= e($ticket['title']) ?></h1>
-        <p class="page-subtitle">
-            <?= e(ticket_number($ticket)) ?> · Dibuat oleh <?= e($ticket['owner_name']) ?> pada <?= e(format_datetime_long($ticket['created_at'])) ?>
-        </p>
+<!DOCTYPE html>
+<html lang="id">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>Ticket Detail | HelpDesk+</title>
+
+    <link rel="stylesheet" href="../assets/css/auth.css">
+
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            background: #f5f7fb;
+            font-family: Inter, Arial, sans-serif;
+            color: #192b4d;
+        }
+
+        .topbar {
+            background: #1b2e55;
+            color: white;
+            padding: 20px 6%;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .brand {
+            font-size: 25px;
+            font-weight: 600;
+        }
+
+        .topbar a {
+            color: white;
+            text-decoration: none;
+            margin-left: 20px;
+        }
+
+        .container {
+            max-width: 950px;
+            margin: 45px auto;
+            padding: 0 25px;
+        }
+
+        .back-link {
+            display: inline-block;
+            color: #3458a5;
+            text-decoration: none;
+            margin-bottom: 25px;
+            font-size: 14px;
+        }
+
+        .page-header {
+            margin-bottom: 25px;
+        }
+
+        .page-header h1 {
+            margin-bottom: 8px;
+            font-size: 28px;
+        }
+
+        .page-header p {
+            color: #718096;
+        }
+
+        .ticket-card {
+            background: white;
+            border-radius: 12px;
+            padding: 30px;
+            box-shadow: 0 2px 12px rgba(0,0,0,0.04);
+        }
+
+        .ticket-heading {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 15px;
+            padding-bottom: 22px;
+            border-bottom: 1px solid #edf0f5;
+        }
+
+        .ticket-code {
+            color: #3458a5;
+            font-weight: 700;
+            font-size: 14px;
+        }
+
+        .ticket-heading h2 {
+            font-size: 21px;
+            margin: 10px 0 0;
+        }
+
+        .ticket-actions {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .btn-edit {
+            background: #3458a5;
+            color: white;
+            padding: 9px 16px;
+            border-radius: 7px;
+            text-decoration: none;
+            font-size: 13px;
+            font-weight: 600;
+            transition: background 0.2s;
+        }
+
+        .btn-edit:hover {
+            background: #263f7a;
+        }
+
+        /* Delete Ticket Button */
+
+        .delete-form {
+            margin: 0;
+            display: inline-flex;
+        }
+
+        .btn-delete {
+            background: #dc3545;
+            color: white;
+            padding: 9px 16px;
+            border: none;
+            border-radius: 7px;
+            font-family: inherit;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        .btn-delete:hover {
+            background: #b91c1c;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 7px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
+        .open {
+            background: #e8f0ff;
+            color: #3458a5;
+        }
+
+        .progress {
+            background: #fff2d8;
+            color: #a66b00;
+        }
+
+        .waiting {
+            background: #f0eaff;
+            color: #7043a5;
+        }
+
+        .resolved {
+            background: #e2f7eb;
+            color: #16834b;
+        }
+
+        .default {
+            background: #edf0f5;
+            color: #555;
+        }
+
+        .high {
+            color: #d64545;
+        }
+
+        .medium {
+            color: #bd8500;
+        }
+
+        .low {
+            color: #16834b;
+        }
+
+        .details-grid {
+            display: grid;
+            grid-template-columns: repeat(2, 1fr);
+            gap: 25px;
+            padding: 25px 0;
+        }
+
+        .detail-item label {
+            display: block;
+            color: #718096;
+            font-size: 13px;
+            margin-bottom: 8px;
+        }
+
+        .detail-item p {
+            margin: 0;
+            font-weight: 600;
+            font-size: 14px;
+            overflow-wrap: anywhere;
+        }
+
+        .description {
+            border-top: 1px solid #edf0f5;
+            padding-top: 25px;
+        }
+
+        .description h3 {
+            font-size: 16px;
+            margin-bottom: 12px;
+        }
+
+        .description p {
+            color: #4a5568;
+            line-height: 1.7;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .alert-error {
+            background: #ffeded;
+            color: #b91c1c;
+            padding: 16px;
+            border-radius: 8px;
+        }
+
+        @media (max-width: 600px) {
+            .details-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .topbar {
+                padding: 18px 5%;
+            }
+
+            .ticket-card {
+                padding: 20px;
+            }
+
+            .ticket-heading {
+                align-items: flex-start;
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+<header class="topbar">
+    <div class="brand">🎧 HelpDesk+</div>
+
+    <nav>
+        <a href="index.php">Tickets</a>
+        <a href="../profile/index.php">Profile</a>
+        <a href="../auth/logout.php">Logout</a>
+    </nav>
+</header>
+
+<main class="container">
+
+    <a href="index.php" class="back-link">
+        ← Back to My Tickets
+    </a>
+
+    <div class="page-header">
+        <h1>Ticket Detail</h1>
+        <p>Informasi lengkap mengenai laporan bantuan IT.</p>
     </div>
-    <?php if ($canEdit): ?>
-        <a class="btn btn-secondary" href="/tickets/edit.php?id=<?= e($ticketId) ?>"><?= icon('pencil-gray-18') ?>Edit tiket</a>
-    <?php endif; ?>
-</section>
 
-<div class="row">
-    <div class="stack grow">
-        <section class="panel">
-            <h2 class="panel-title">Deskripsi kendala</h2>
-            <div class="prose"><?= paragraphs($ticket['description']) ?></div>
-            <?php foreach ($ticketFiles as $file): ?>
-                <?= $fileRow($file) ?>
-            <?php endforeach; ?>
-        </section>
+    <?php if ($error): ?>
 
-        <section class="panel" id="percakapan">
-            <div class="panel-head-row">
-                <h2 class="panel-title">Percakapan &amp; riwayat</h2>
-                <span class="hint"><?= e(count($messages)) ?> pesan · <?= e(count($events)) ?> aktivitas</span>
+        <div class="alert-error">
+            <?= e($error) ?>
+        </div>
+
+    <?php elseif ($ticket): ?>
+
+        <section class="ticket-card">
+
+            <div class="ticket-heading">
+
+                <div>
+                    <div class="ticket-code">
+                        <?= e($ticket['ticket_code']) ?>
+                    </div>
+
+                    <h2><?= e($ticket['title']) ?></h2>
+                </div>
+
+                <div class="ticket-actions">
+
+                    <?php if (
+                        $role === 'admin' ||
+                        (int) $ticket['user_id'] === $userId
+                    ): ?>
+
+                        <!-- Edit Ticket -->
+
+                        <a
+                            href="edit.php?id=<?= (int) $ticket['id'] ?>"
+                            class="btn-edit"
+                        >
+                            Edit Ticket
+                        </a>
+
+                        <!-- Delete Ticket -->
+
+                        <form
+                            action="delete.php"
+                            method="POST"
+                            class="delete-form"
+                            onsubmit="return confirm('Apakah kamu yakin ingin menghapus tiket ini? Tiket yang sudah dihapus tidak dapat dikembalikan.');"
+                        >
+
+                            <input
+                                type="hidden"
+                                name="id"
+                                value="<?= (int) $ticket['id'] ?>"
+                            >
+
+                            <input
+                                type="hidden"
+                                name="csrf_token"
+                                value="<?= e($_SESSION['ticket_delete_csrf']) ?>"
+                            >
+
+                            <button
+                                type="submit"
+                                class="btn-delete"
+                            >
+                                Delete Ticket
+                            </button>
+
+                        </form>
+
+                    <?php endif; ?>
+
+                    <span class="badge <?= statusClass($ticket['status']) ?>">
+                        <?= e($ticket['status']) ?>
+                    </span>
+
+                </div>
+
             </div>
 
-            <?php foreach ($timeline as $item): ?>
-                <?php $row = $item['data']; ?>
-                <?php if ($item['kind'] === 'event' && $row['type'] === 'created'): ?>
-                    <div class="timeline-system">
-                        <?= icon('activity-gray-15') ?>
-                        <span><?= e(format_clock($row['created_at'])) ?> · <?= e(describe_event($row)) ?></span>
-                    </div>
-                <?php elseif ($item['kind'] === 'event'): ?>
-                    <div class="timeline-change">
-                        <?= icon('refresh-cw-gray-14') ?>
-                        <span><?= e(format_clock($row['created_at'])) ?> · <?= e(describe_event($row)) ?></span>
-                        <?php if ($row['type'] === 'status'): ?><?= status_badge((string) $row['new_value']) ?><?php endif; ?>
-                    </div>
-                <?php else: ?>
-                    <div class="timeline-message">
-                        <?= avatar_html($row['photo'], $row['name'], 36) ?>
-                        <div class="timeline-message-body">
-                            <div class="timeline-sender">
-                                <span class="timeline-sender-name">
-                                    <?= e($row['name']) ?>
-                                    <?php if (in_array($row['role'], ['admin', 'technician'], true) && (int) $row['user_id'] !== (int) $ticket['user_id']): ?>
-                                        <?= badge('Tim IT', 'blue') ?>
-                                    <?php endif; ?>
-                                </span>
-                                <span class="timeline-time"><?= e(format_clock($row['created_at'])) ?> WIB</span>
-                            </div>
-                            <div class="prose prose-sm"><?= paragraphs($row['body']) ?></div>
-                            <?php foreach ($messageFiles[(int) $row['id']] ?? [] as $file): ?>
-                                <?= $fileRow($file, true) ?>
-                            <?php endforeach; ?>
-                        </div>
-                    </div>
-                <?php endif; ?>
-            <?php endforeach; ?>
+            <div class="details-grid">
 
-            <hr class="divider">
-
-            <?php if ($canReply): ?>
-                <form method="POST" action="<?= e($self) ?>#percakapan" enctype="multipart/form-data" class="form" novalidate>
-                    <?= csrf_field() ?>
-                    <input type="hidden" name="action" value="reply">
-                    <div class="field">
-                        <label class="label" for="body">Tulis balasan</label>
-                        <textarea class="input input-short" id="body" name="body" maxlength="5000" required
-                                  placeholder="Tambahkan informasi atau tanggapan Anda..."><?= e($reply) ?></textarea>
-                        <?php if (isset($errors['body'])): ?><p class="field-error"><?= e($errors['body']) ?></p><?php endif; ?>
-                        <?php if (isset($errors['reply_attachments'])): ?><p class="field-error"><?= e($errors['reply_attachments']) ?></p><?php endif; ?>
-                    </div>
-                    <div class="reply-bar">
-                        <label class="attach-trigger">
-                            <?= icon('paperclip-gray-16') ?>
-                            <span data-file-label>Lampirkan berkas</span>
-                            <input type="file" name="reply_attachments[]" multiple accept=".jpg,.jpeg,.png,.pdf,.docx"
-                                   data-file-summary data-max-files="<?= e(ATTACHMENT_MAX_FILES) ?>" data-max-bytes="<?= e(ATTACHMENT_MAX_BYTES) ?>">
-                        </label>
-                        <button type="submit" class="btn btn-primary"><?= icon('send-white-18') ?>Kirim balasan</button>
-                    </div>
-                </form>
-            <?php else: ?>
-                <p class="hint">Tiket ini sudah ditutup. Buat tiket baru jika kendala muncul kembali.</p>
-            <?php endif; ?>
-        </section>
-    </div>
-
-    <aside class="col col-300">
-        <section class="panel">
-            <h2 class="panel-title">Informasi tiket</h2>
-
-            <?php if ($staff): ?>
-                <form method="POST" action="<?= e($self) ?>" class="field" data-autosubmit>
-                    <?= csrf_field() ?>
-                    <input type="hidden" name="action" value="status">
-                    <label class="label" for="status">Status</label>
-                    <select class="input" id="status" name="status">
-                        <?php foreach (TICKET_STATUSES as $value => $label): ?>
-                            <option value="<?= e($value) ?>"<?= $ticket['status'] === $value ? ' selected' : '' ?>><?= e($label) ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                    <noscript><button type="submit" class="btn btn-secondary">Simpan status</button></noscript>
-                </form>
-            <?php else: ?>
-                <div class="field">
-                    <span class="label">Status</span>
-                    <?= status_badge($ticket['status']) ?>
+                <div class="detail-item">
+                    <label>Requester</label>
+                    <p><?= e($ticket['user_name']) ?></p>
                 </div>
-            <?php endif; ?>
 
-            <?= priority_badge($ticket['priority']) ?>
-            <hr class="divider">
-            <dl class="meta-list">
-                <div class="meta-row"><dt>Kategori</dt><dd><?= e($ticket['category_name']) ?></dd></div>
-                <div class="meta-row"><dt>Pemilik</dt><dd><?= e($ticket['owner_name']) ?></dd></div>
-                <div class="meta-row"><dt>Departemen</dt><dd><?= e($ticket['owner_department']) ?></dd></div>
-                <div class="meta-row"><dt>Diperbarui</dt><dd><?= e(format_datetime($ticket['updated_at'])) ?></dd></div>
-            </dl>
-        </section>
-
-        <section class="panel">
-            <h2 class="panel-title">Ditangani oleh</h2>
-            <?php if ($ticket['assigned_to'] !== null): ?>
-                <div class="person">
-                    <?= avatar_html($ticket['assignee_photo'], $ticket['assignee_name'], 36) ?>
-                    <span class="person-text">
-                        <span class="person-name"><?= e($ticket['assignee_name']) ?></span>
-                        <span class="person-meta"><?= e($ticket['assignee_title'] ?: (USER_ROLES[(string) $ticket['assignee_role']] ?? (string) $ticket['assignee_role'])) ?></span>
-                    </span>
+                <div class="detail-item">
+                    <label>Email</label>
+                    <p><?= e($ticket['user_email']) ?></p>
                 </div>
-            <?php else: ?>
-                <p class="hint">Belum ditugaskan ke tim IT.</p>
-            <?php endif; ?>
 
-            <?php if ($staff): ?>
-                <form method="POST" action="<?= e($self) ?>" class="field" data-autosubmit>
-                    <?= csrf_field() ?>
-                    <input type="hidden" name="action" value="assign">
-                    <label class="label" for="assigned_to">Tugaskan ke</label>
-                    <select class="input" id="assigned_to" name="assigned_to">
-                        <option value="">Belum ditugaskan</option>
-                        <?php foreach ($staffList as $member): ?>
-                            <option value="<?= e($member['id']) ?>"<?= (int) $ticket['assigned_to'] === (int) $member['id'] ? ' selected' : '' ?>>
-                                <?= e($member['name']) ?> (<?= e((USER_ROLES[$member['role']] ?? $member['role'])) ?>)
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                    <noscript><button type="submit" class="btn btn-secondary">Simpan penugasan</button></noscript>
-                </form>
-            <?php endif; ?>
+                <div class="detail-item">
+                    <label>Category</label>
+                    <p><?= e($ticket['category_name']) ?></p>
+                </div>
 
-            <hr class="divider">
-            <p class="meta-label">Target penyelesaian</p>
-            <p class="meta-strong"><?= e(format_datetime($ticket['due_at'])) ?> WIB</p>
-            <?= badge($slaLabel, $slaTone) ?>
+                <div class="detail-item">
+                    <label>Priority</label>
+
+                    <p class="<?= priorityClass($ticket['priority']) ?>">
+                        <?= e($ticket['priority']) ?>
+                    </p>
+                </div>
+
+                <div class="detail-item">
+                    <label>Assigned To</label>
+                    <p><?= e($ticket['assigned_name'] ?? 'Not Assigned') ?></p>
+                </div>
+
+                <div class="detail-item">
+                    <label>Created At</label>
+
+                    <p>
+                        <?= e(date('d M Y H:i', strtotime($ticket['created_at']))) ?>
+                    </p>
+                </div>
+
+                <div class="detail-item">
+                    <label>Last Updated</label>
+
+                    <p>
+                        <?= e(date('d M Y H:i', strtotime($ticket['updated_at']))) ?>
+                    </p>
+                </div>
+
+            </div>
+
+            <div class="description">
+                <h3>Problem Description</h3>
+
+                <p><?= e($ticket['description']) ?></p>
+            </div>
+
         </section>
 
-        <?php if ($canResolve): ?>
-            <form method="POST" action="<?= e($self) ?>" data-confirm="Tandai tiket ini sebagai selesai?">
-                <?= csrf_field() ?>
-                <input type="hidden" name="action" value="resolve">
-                <button type="submit" class="btn btn-secondary"><?= icon('circle-check-gray-18') ?>Tandai selesai</button>
-            </form>
-        <?php elseif ($canReopen): ?>
-            <form method="POST" action="<?= e($self) ?>">
-                <?= csrf_field() ?>
-                <input type="hidden" name="action" value="reopen">
-                <button type="submit" class="btn btn-secondary"><?= icon('refresh-cw-gray-14') ?>Buka kembali tiket</button>
-            </form>
-        <?php endif; ?>
+    <?php endif; ?>
 
-        <?php if ($canDelete): ?>
-            <form method="POST" action="/tickets/delete.php" data-confirm="Hapus tiket <?= e(ticket_number($ticket)) ?> beserta percakapan dan lampirannya? Tindakan ini tidak dapat dibatalkan.">
-                <?= csrf_field() ?>
-                <input type="hidden" name="id" value="<?= e($ticketId) ?>">
-                <button type="submit" class="link-button link-danger">Hapus tiket</button>
-            </form>
-        <?php endif; ?>
-    </aside>
-</div>
+</main>
 
-<?php require __DIR__ . '/../includes/footer.php'; ?>
+</body>
+</html>
