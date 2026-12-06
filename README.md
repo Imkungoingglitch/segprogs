@@ -18,6 +18,7 @@ Dibangun menggunakan **PHP Native + Apache + MariaDB**, serta dapat dijalankan m
 - [Perintah Docker](#-perintah-docker)
 - [Environment Variables](#-environment-variables)
 - [Checklist Keamanan](#-checklist-keamanan)
+- [Risiko yang Diterima](#%EF%B8%8F-risiko-yang-diterima)
 - [Panduan Penetration Testing](#-panduan-penetration-testing)
 - [Troubleshooting](#-troubleshooting)
 - [Kerja Tim](#-kerja-tim)
@@ -133,7 +134,7 @@ secprog/
 
 ## 🚀 Menjalankan Aplikasi (XAMPP)
 
-Metode ini dapat digunakan oleh anggota kelompok maupun kelompok lain yang ingin melakukan functional testing dan penetration testing secara lokal tanpa Docker.
+Metode ini hanya untuk **development dan functional testing** tanpa Docker. Untuk **penetration testing gunakan Docker**, karena hardening Apache/PHP (`docker/apache/zz-hardening.conf`, `docker/php/php.ini`) tidak otomatis terpasang di XAMPP.
 
 ### Prasyarat
 
@@ -481,6 +482,18 @@ Cari informasi berikut pada log:
 
 Perubahan file PHP pada folder project yang di-mount ke container dapat terlihat setelah melakukan refresh browser.
 
+> 📁 Foto profil dan lampiran tiket disimpan di **volume Docker** (`uploads_data`, `attachments_data`), bukan di folder project. Dengan begitu upload tetap berjalan di Linux/Windows/Mac tanpa perlu mengubah izin folder.
+
+**Log keamanan**
+
+Kejadian penting (login berhasil/gagal/terkunci, ganti & reset kata sandi, pendaftaran, token CSRF ditolak, perubahan peran/status pengguna oleh admin) dicatat dalam format JSON:
+
+```bash
+docker compose logs web | grep "\[security\]"
+```
+
+> 🌐 Secara default aplikasi hanya bisa dibuka dari komputer yang menjalankannya (`127.0.0.1`). Agar bisa diakses dari laptop lain di jaringan, isi `APP_BIND=0.0.0.0` dan `APP_URL=http://<ip-komputer>:8080` di `.env`, lalu jalankan ulang `docker compose up -d`.
+
 ---
 
 ## 📋 Perintah Docker
@@ -523,6 +536,7 @@ Pada XAMPP, environment variable diatur melalui konfigurasi Apache menggunakan S
 | DB_ROOT_PASS | Password root | Sesuai konfigurasi MySQL |
 | APP_URL | http://localhost:8080 | http://localhost |
 | APP_PORT | 8080 | 80 |
+| APP_BIND | 127.0.0.1 (isi `0.0.0.0` agar bisa diakses dari jaringan) | - |
 | PMA_PORT | 8081 | 80 |
 
 Environment variable dibaca menggunakan fungsi `getenv()` pada PHP.
@@ -549,12 +563,17 @@ Checklist berikut merupakan kontrol keamanan yang didokumentasikan pada aplikasi
 - [x] Token reset password hanya dapat digunakan sekali
 - [x] Generic authentication error message
 - [x] Session idle timeout 30 menit
+- [x] Batas umur sesi absolut 12 jam
+- [x] Sesi lain otomatis berakhir setelah kata sandi diubah atau di-reset
+- [x] Rate limiting tahan request paralel (percobaan dicatat sebelum diperiksa)
+- [x] Pendaftaran dibatasi 10 percobaan per jam per IP
 - [x] Logout melalui POST dengan CSRF protection
 - [x] Undangan akun melalui tautan sekali pakai
 
 ### Input & Output Security
 
 - [x] PDO Prepared Statement
+- [x] Parameter berbentuk array ditolak (HTTP 400)
 - [x] SQL Injection prevention
 - [x] Output escaping menggunakan `htmlspecialchars()`
 - [x] Cross-Site Scripting (XSS) prevention
@@ -597,9 +616,31 @@ Checklist berikut merupakan kontrol keamanan yang didokumentasikan pada aplikasi
 - [x] X-Frame-Options
 - [x] Referrer-Policy
 - [x] Content Security Policy
+- [x] HSTS otomatis saat diakses lewat HTTPS
+- [x] Port aplikasi & phpMyAdmin default hanya di `127.0.0.1`; phpMyAdmin opsional
+- [x] Versi image Docker dikunci (`php:8.3`, `mariadb:11.8`, `phpmyadmin:5.2`)
+
+### Logging & Monitoring
+
+- [x] Log kejadian keamanan `[security]` berformat JSON (aman dari log injection)
+- [x] Error PHP dicatat ke log, tidak ditampilkan ke pengguna
 
 > Checklist di atas mengikuti dokumentasi implementasi aplikasi.
 > Kontrol pada level Apache dan PHP harus diverifikasi kembali apabila menggunakan XAMPP karena konfigurasi hardening Docker tidak otomatis diterapkan.
+
+---
+
+## ⚠️ Risiko yang Diterima
+
+Beberapa hal berikut disadari dan sengaja tidak diubah karena keterbatasan lingkungan (belum ada mail server dan HTTPS) atau merupakan *trade-off* desain:
+
+| Risiko | Alasan & mitigasi |
+|--------|-------------------|
+| Halaman Register memberi tahu bila email sudah terdaftar | Tanpa mail server tidak bisa memakai alur verifikasi email. Dimitigasi dengan batas 10 percobaan pendaftaran per jam per IP dan dicatat di log keamanan |
+| Pendaftaran tanpa verifikasi email | Belum ada mail server. Akun baru selalu berperan Karyawan; peran Teknisi/Admin hanya bisa diberikan oleh admin |
+| Akun bisa terkunci sementara oleh orang lain (5 kali salah → 5 menit) | *Trade-off* perlindungan brute force. Kunci bersifat sementara, ditambah batas per IP (30 percobaan / 15 menit) |
+| Tautan reset kata sandi & undangan tertulis di log container | Pengganti email pada lingkungan development. Hanya bisa dibaca oleh yang punya akses ke Docker host |
+| Cookie tanpa flag `Secure` dan tanpa HSTS di `http://localhost` | Aplikasi berjalan lewat HTTP lokal. Keduanya otomatis aktif bila diakses lewat HTTPS |
 
 ---
 
@@ -611,18 +652,17 @@ BantuIT dapat digunakan sebagai target pengujian keamanan dalam lingkungan lokal
 
 1. Download atau clone repository.
 2. Gunakan branch atau commit yang telah disepakati.
-3. Jalankan aplikasi menggunakan Docker atau XAMPP.
+3. Jalankan aplikasi menggunakan **Docker** (lihat bagian Menjalankan Aplikasi (Docker)).
 4. Pastikan database berhasil diinisialisasi.
 5. Buat akun pengujian sesuai role yang diperlukan.
 6. Gunakan data dummy selama pengujian.
 
-Docker direkomendasikan untuk pengujian yang membutuhkan konfigurasi server seragam.
+Gunakan Docker untuk penetration testing agar konfigurasi keamanan server sama dengan yang didokumentasikan. Instalasi XAMPP hanya untuk development.
 
 ### Target Pengujian
 
 | Environment | Target URL |
 |-------------|------------|
-| XAMPP | http://localhost/ |
 | Docker | http://localhost:8080 |
 
 ### Testing Accounts

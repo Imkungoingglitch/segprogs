@@ -30,14 +30,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $remember = ($_POST['remember'] ?? '') === '1';
     $ip       = $_SERVER['REMOTE_ADDR'];
 
-    $retryAfter = max(
-        rate_limit_retry_after('login_email', $email, LOGIN_EMAIL_WINDOW, LOGIN_EMAIL_MAX),
-        rate_limit_retry_after('login_ip', $ip, LOGIN_IP_WINDOW, LOGIN_IP_MAX)
-    );
+    if ($email === '' || $password === '') {
+        $error = 'Masukkan email dan kata sandi Anda.';
+    } else {
+        $ipAttempt    = rate_limit_attempt('login_ip', $ip, LOGIN_IP_WINDOW, LOGIN_IP_MAX);
+        $emailAttempt = $ipAttempt !== null ? rate_limit_attempt('login_email', $email, LOGIN_EMAIL_WINDOW, LOGIN_EMAIL_MAX) : null;
 
-    if ($retryAfter === 0) {
-        if ($email === '' || $password === '') {
-            $error = 'Masukkan email dan kata sandi Anda.';
+        if ($emailAttempt === null) {
+            $retryAfter = max(
+                1,
+                rate_limit_retry_after('login_email', $email, LOGIN_EMAIL_WINDOW, LOGIN_EMAIL_MAX),
+                rate_limit_retry_after('login_ip', $ip, LOGIN_IP_WINDOW, LOGIN_IP_MAX)
+            );
+            security_log('login_blocked', ['email' => $email]);
         } else {
             $stmt = db()->prepare('SELECT id, password_hash, is_active FROM users WHERE email = ?');
             $stmt->execute([$email]);
@@ -47,9 +52,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $valid = password_verify($password, $hash);
 
             if ($user && $valid && (int) $user['is_active'] === 1) {
-                if (password_needs_rehash($user['password_hash'], PASSWORD_DEFAULT)) {
-                    db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?')
-                        ->execute([password_hash($password, PASSWORD_DEFAULT), $user['id']]);
+                if (password_needs_rehash($hash, PASSWORD_DEFAULT)) {
+                    $hash = password_hash($password, PASSWORD_DEFAULT);
+                    db()->prepare('UPDATE users SET password_hash = ? WHERE id = ?')->execute([$hash, $user['id']]);
                 }
 
                 $cookie = ['path' => '/auth/', 'httponly' => true, 'samesite' => 'Strict',
@@ -61,17 +66,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 rate_limit_clear('login_email', $email);
+                db()->prepare('DELETE FROM rate_limits WHERE id = ?')->execute([$ipAttempt]);
                 session_regenerate_id(true);
                 $_SESSION['user_id']       = (int) $user['id'];
+                $_SESSION['auth_time']     = time();
+                $_SESSION['password_fingerprint'] = hash('sha256', $hash);
                 $_SESSION['last_activity'] = time();
                 unset($_SESSION['csrf_token'], $_SESSION['last_seen_write']);
+                security_log('login_success');
                 header('Location: /');
                 exit;
             }
 
-            rate_limit_hit('login_email', $email);
-            rate_limit_hit('login_ip', $ip);
             $error = 'Email atau kata sandi salah.';
+            security_log('login_failed', ['email' => $email]);
 
             $retryAfter = rate_limit_retry_after('login_email', $email, LOGIN_EMAIL_WINDOW, LOGIN_EMAIL_MAX);
         }

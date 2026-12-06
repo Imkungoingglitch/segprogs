@@ -19,8 +19,11 @@ $errors = [];
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $key = (string) $user['id'];
 
-    if (rate_limit_count('password_change', $key, PASSWORD_CHANGE_WINDOW) >= PASSWORD_CHANGE_MAX) {
+    $attempt = rate_limit_attempt('password_change', $key, PASSWORD_CHANGE_WINDOW, PASSWORD_CHANGE_MAX);
+
+    if ($attempt === null) {
         $errors['current_password'] = 'Terlalu banyak percobaan. Coba lagi dalam 15 menit.';
+        security_log('password_change_blocked');
     } else {
         $stmt = db()->prepare('SELECT password_hash FROM users WHERE id = ?');
         $stmt->execute([$user['id']]);
@@ -31,8 +34,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $newConfirm      = $_POST['new_password_confirm'] ?? '';
 
         if (!password_verify($currentPassword, $hash)) {
-            rate_limit_hit('password_change', $key);
             $errors['current_password'] = 'Kata sandi saat ini salah.';
+            security_log('password_change_failed');
+        } else {
+            db()->prepare('DELETE FROM rate_limits WHERE id = ?')->execute([$attempt]);
         }
         if (($policyError = password_policy_error($newPassword, $user['name'], $user['email'])) !== null) {
             $errors['new_password'] = $policyError;
@@ -44,11 +49,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (!$errors) {
+        $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
         db()->prepare('UPDATE users SET password_hash = ?, password_changed_at = NOW() WHERE id = ?')
-            ->execute([password_hash($newPassword, PASSWORD_DEFAULT), $user['id']]);
+            ->execute([$newHash, $user['id']]);
         db()->prepare('DELETE FROM password_resets WHERE user_id = ?')->execute([$user['id']]);
         rate_limit_clear('password_change', (string) $user['id']);
         session_regenerate_id(true);
+        $_SESSION['password_fingerprint'] = hash('sha256', $newHash);
+        security_log('password_changed');
         $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Kata sandi berhasil diubah.'];
         header('Location: /profile/');
         exit;

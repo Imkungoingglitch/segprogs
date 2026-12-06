@@ -41,6 +41,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $newStatus = (int) $target['is_active'] === 1 ? 0 : 1;
         db()->prepare('UPDATE users SET is_active = ? WHERE id = ?')->execute([$newStatus, $target['id']]);
+        security_log($newStatus ? 'user_activated' : 'user_deactivated', ['target_id' => (int) $target['id']]);
         if ($newStatus === 0) {
             db()->prepare('DELETE FROM password_resets WHERE user_id = ?')->execute([$target['id']]);
         }
