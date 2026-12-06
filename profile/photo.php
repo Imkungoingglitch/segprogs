@@ -64,7 +64,7 @@ function process_photo_upload(mixed $file): array
     }
 
     $info = @getimagesize($file['tmp_name']);
-    if ($info === false || $info[0] < 1 || $info[1] < 1) {
+    if ($info === false || $info['mime'] !== $mime || $info[0] < 1 || $info[1] < 1) {
         return [null, 'Berkas bukan gambar yang valid.'];
     }
     if ($info[0] > PHOTO_MAX_DIMENSION || $info[1] > PHOTO_MAX_DIMENSION) {
@@ -112,7 +112,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($action === 'photo') {
         [$filename, $error] = process_photo_upload($_FILES['photo'] ?? null);
         if ($error === null) {
-            db()->prepare('UPDATE users SET photo = ? WHERE id = ?')->execute([$filename, $user['id']]);
+            try {
+                db()->prepare('UPDATE users SET photo = ? WHERE id = ?')->execute([$filename, $user['id']]);
+            } catch (Throwable $e) {
+                delete_photo_file($filename);
+                throw $e;
+            }
             delete_photo_file($user['photo']);
             $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Foto profil diperbarui.'];
             header('Location: /profile/');

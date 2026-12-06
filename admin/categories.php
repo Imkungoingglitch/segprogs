@@ -75,21 +75,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header('Location: ' . $back());
         exit;
     } elseif ($action === 'delete' && $exists) {
-        $stmt = db()->prepare('SELECT COUNT(*) FROM tickets WHERE category_id = ?');
-        $stmt->execute([$id]);
-        if ((int) $stmt->fetchColumn() > 0) {
-            $_SESSION['flash'][] = ['type' => 'error', 'message' => 'Kategori yang sudah dipakai tiket tidak dapat dihapus. Nonaktifkan saja.'];
-        } else {
-            try {
-                db()->prepare('DELETE FROM categories WHERE id = ?')->execute([$id]);
-                $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Kategori dihapus.'];
-            } catch (PDOException $e) {
-                if ($e->getCode() !== '23000') {
-                    throw $e;
-                }
-                $_SESSION['flash'][] = ['type' => 'error', 'message' => 'Kategori sedang dipakai tiket dan tidak dapat dihapus.'];
+        try {
+            $stmt = db()->prepare(
+                'DELETE FROM categories WHERE id = ? AND NOT EXISTS (SELECT 1 FROM tickets WHERE category_id = ?)'
+            );
+            $stmt->execute([$id, $id]);
+            $deleted = $stmt->rowCount() === 1;
+        } catch (PDOException $e) {
+            if ($e->getCode() !== '23000') {
+                throw $e;
             }
+            $deleted = false;
         }
+        $_SESSION['flash'][] = $deleted
+            ? ['type' => 'success', 'message' => 'Kategori dihapus.']
+            : ['type' => 'error', 'message' => 'Kategori yang sudah dipakai tiket tidak dapat dihapus. Nonaktifkan saja.'];
         header('Location: ' . $back());
         exit;
     } else {

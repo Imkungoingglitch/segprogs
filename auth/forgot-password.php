@@ -10,6 +10,8 @@ if (current_user() !== null) {
     exit;
 }
 
+header('Cache-Control: no-store');
+
 const RESET_TOKEN_TTL_MINUTES = 30;
 const RESEND_COOLDOWN         = 60;
 const FORGOT_WINDOW_SECONDS   = 900;
