@@ -1,19 +1,24 @@
 # 🛠️ BantuIT — IT Helpdesk
 
-Aplikasi **IT Helpdesk** (sistem tiket keluhan/permintaan IT) untuk tugas mata kuliah **Secure Programming**.
-Tampilan mengikuti desain Figma **BantuIT** (bahasa Indonesia).
-Dibangun dengan **PHP Native + Apache + MariaDB**, dijalankan menggunakan **Docker**.
+Aplikasi **IT Helpdesk** (sistem tiket keluhan dan permintaan layanan IT) untuk tugas mata kuliah **Secure Programming**.
+
+Tampilan mengikuti desain Figma **BantuIT** dengan antarmuka berbahasa Indonesia.
+
+Dibangun menggunakan **PHP Native + Apache + MariaDB**, serta dapat dijalankan menggunakan **Docker maupun XAMPP** untuk development dan security testing.
 
 ---
 
 ## 📑 Daftar Isi
+
 - [Fitur](#-fitur)
 - [Tech Stack](#-tech-stack)
 - [Struktur Folder](#-struktur-folder)
+- [Menjalankan Aplikasi (XAMPP)](#-menjalankan-aplikasi-xampp)
 - [Menjalankan Aplikasi (Docker)](#-menjalankan-aplikasi-docker)
-- [Perintah Docker yang Sering Dipakai](#-perintah-docker-yang-sering-dipakai)
-- [Environment Variables](#%EF%B8%8F-environment-variables)
+- [Perintah Docker](#-perintah-docker)
+- [Environment Variables](#-environment-variables)
 - [Checklist Keamanan](#-checklist-keamanan)
+- [Panduan Penetration Testing](#-panduan-penetration-testing)
 - [Troubleshooting](#-troubleshooting)
 - [Kerja Tim](#-kerja-tim)
 
@@ -23,113 +28,411 @@ Dibangun dengan **PHP Native + Apache + MariaDB**, dijalankan menggunakan **Dock
 
 | No | Fitur | File | Akses |
 |----|-------|------|-------|
-| 1 | Login (ingat email, hitung mundur saat terkunci) | `auth/login.php` | Guest |
-| 2 | Register (departemen, indikator kekuatan kata sandi) | `auth/register.php` | Guest |
-| 3 | Forgot / reset password | `auth/forgot-password.php`, `auth/reset-password.php` | Guest |
-| 4 | Dashboard (ringkasan, tren 7 hari, kinerja layanan, aktivitas) | `index.php` | Semua |
-| 5 | All / My Tickets (filter, pencarian, ekspor CSV) | `tickets/index.php`, `tickets/export.php` | Karyawan (tiket sendiri), Teknisi & Admin (semua) |
-| 6 | Create Ticket (+ lampiran) | `tickets/create.php` | Semua |
-| 7 | Ticket Detail (percakapan, riwayat, status, penugasan) | `tickets/detail.php`, `tickets/attachment.php` | Pemilik tiket, Teknisi, Admin |
-| 8 | Edit Ticket | `tickets/edit.php` | Pemilik (selama aktif), Teknisi, Admin |
-| 9 | Delete Ticket | `tickets/delete.php` | Pemilik (status Terbuka), Admin |
-| 10 | Manage Categories (deskripsi, arsip) | `admin/categories.php` | Admin |
-| 11 | Manage Users (tambah via undangan, peran, aktif/nonaktif) | `admin/users.php`, `admin/user-edit.php` | Admin |
-| 12 | Profile, notifikasi, ubah kata sandi | `profile/index.php`, `profile/password.php` | Semua |
-| 13 | Change Profile Photo (potong, zoom, putar) | `profile/photo.php` | Semua |
+| 1 | Login | `auth/login.php` | Guest |
+| 2 | Register | `auth/register.php` | Guest |
+| 3 | Forgot / Reset Password | `auth/forgot-password.php`, `auth/reset-password.php` | Guest |
+| 4 | Dashboard | `index.php` | Semua pengguna |
+| 5 | Daftar tiket, filter, pencarian, ekspor CSV | `tickets/index.php`, `tickets/export.php` | Sesuai role |
+| 6 | Create Ticket dan lampiran | `tickets/create.php` | Semua pengguna |
+| 7 | Ticket Detail, percakapan, riwayat | `tickets/detail.php`, `tickets/attachment.php` | Sesuai hak akses |
+| 8 | Edit Ticket | `tickets/edit.php` | Pemilik, Teknisi, Admin |
+| 9 | Delete Ticket | `tickets/delete.php` | Pemilik (status terbuka), Admin |
+| 10 | Manage Categories | `admin/categories.php` | Admin |
+| 11 | Manage Users | `admin/users.php`, `admin/user-edit.php` | Admin |
+| 12 | Profile dan preferensi pemberitahuan | `profile/index.php` | Semua pengguna |
+| 13 | Change Password | `profile/password.php` | Semua pengguna |
+| 14 | Change Profile Photo | `profile/photo.php` | Semua pengguna |
 
-**Peran pengguna**
+### Peran Pengguna
 
-| Peran | Label | Hak akses |
-|-------|-------|-----------|
-| `user` | Karyawan | Membuat & memantau tiket miliknya sendiri |
-| `technician` | Teknisi | Melihat semua tiket, mengubah status, menugaskan, membalas |
-| `admin` | Administrator | Semua hak teknisi + kelola kategori & pengguna |
+| Role | Label | Hak Akses |
+|------|-------|-----------|
+| `user` | Karyawan | Membuat dan memantau tiket miliknya sendiri |
+| `technician` | Teknisi | Melihat semua tiket, mengubah status, menugaskan, dan membalas tiket |
+| `admin` | Administrator | Semua hak teknisi serta mengelola pengguna dan kategori |
 
 ---
 
 ## 🧰 Tech Stack
 
-| Komponen | Versi |
-|----------|-------|
-| PHP | 8.3 (image `php:8.3-apache`) |
+| Komponen | Teknologi |
+|----------|-----------|
+| Frontend | HTML, CSS, JavaScript |
+| Backend | PHP Native |
+| PHP | PHP 8.3 (Docker) |
+| Database | MariaDB |
+| Database Administration | phpMyAdmin |
 | Web Server | Apache 2.4 |
-| Database | MariaDB 11 |
-| DB Admin | phpMyAdmin 5 |
-| Container | Docker + Docker Compose |
+| Database Connection | PDO |
+| Development Environment | Docker / XAMPP |
+| Version Control | Git dan GitHub |
+| UI Design | Figma |
 
 ---
 
 ## 📁 Struktur Folder
 
-```
+```text
 secprog/
-├── config/
-│   └── database.php              # koneksi database (PDO)
-├── auth/                         # login, register, logout, lupa & reset kata sandi
-├── tickets/
-│   ├── index.php                 # daftar tiket + filter
-│   ├── create.php / edit.php     # formulir tiket + lampiran
-│   ├── detail.php                # percakapan, riwayat, status, penugasan
-│   ├── delete.php
-│   ├── attachment.php            # unduh lampiran (cek hak akses)
-│   └── export.php                # ekspor CSV
 ├── admin/
-│   ├── users.php / user-edit.php # kelola pengguna
-│   └── categories.php            # kelola kategori
-├── profile/
-│   ├── index.php                 # profil & preferensi pemberitahuan
-│   ├── photo.php                 # ubah foto profil (crop di browser, re-encode di server)
-│   └── password.php              # ubah kata sandi
-├── includes/
-│   ├── auth.php                  # session, current_user(), CSRF
-│   ├── functions.php             # escape output, rate limit, kebijakan kata sandi, format tanggal, komponen UI
-│   ├── tickets.php               # status, hak akses tiket, riwayat, lampiran, filter
-│   ├── header.php / footer.php   # layout aplikasi (sidebar + bilah atas)
-│   ├── auth-layout.php           # layout halaman autentikasi
-│   └── ticket-form.php / ticket-guide.php
+│   ├── users.php
+│   ├── user-edit.php
+│   └── categories.php
 ├── assets/
-│   ├── css/ (app.css, auth.css)
-│   ├── js/app.js                 # tanpa inline script (aman untuk CSP)
-│   ├── icons/                    # ikon SVG hasil ekspor Figma
-│   └── fonts/                    # Inter (self-hosted, lisensi OFL)
-├── uploads/profiles/             # foto profil (disimpan di volume Docker, PHP tidak dieksekusi)
-├── storage/attachments/          # lampiran tiket (disimpan di volume Docker, diblokir dari browser)
+│   ├── css/
+│   ├── js/
+│   ├── icons/
+│   └── fonts/
+├── auth/
+│   ├── login.php
+│   ├── register.php
+│   ├── logout.php
+│   ├── forgot-password.php
+│   └── reset-password.php
+├── config/
+│   └── database.php
 ├── database/
-│   ├── schema.sql                # skema tabel, dijalankan otomatis oleh MariaDB
-│   └── create-admin.php          # CLI untuk membuat akun admin
-├── docker/                       # konfigurasi PHP & Apache (hardening)
-├── Dockerfile, docker-compose.yml, .env.example
-└── index.php                     # dashboard
+│   ├── schema.sql
+│   └── create-admin.php
+├── docker/
+├── includes/
+│   ├── auth.php
+│   ├── functions.php
+│   ├── tickets.php
+│   ├── header.php
+│   ├── footer.php
+│   ├── auth-layout.php
+│   ├── ticket-form.php
+│   └── ticket-guide.php
+├── profile/
+│   ├── index.php
+│   ├── password.php
+│   └── photo.php
+├── storage/
+│   └── attachments/
+├── tickets/
+│   ├── index.php
+│   ├── create.php
+│   ├── detail.php
+│   ├── edit.php
+│   ├── delete.php
+│   ├── attachment.php
+│   └── export.php
+├── uploads/
+│   └── profiles/
+├── .env.example
+├── .gitignore
+├── Dockerfile
+├── docker-compose.yml
+├── CONTRIBUTING.md
+├── README.md
+└── index.php
 ```
 
 ---
 
-## 🚀 Menjalankan Aplikasi (Docker)
+## 🚀 Menjalankan Aplikasi (XAMPP)
+
+Metode ini dapat digunakan oleh anggota kelompok maupun kelompok lain yang ingin melakukan functional testing dan penetration testing secara lokal tanpa Docker.
 
 ### Prasyarat
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/)
+
+- XAMPP
+- Apache
+- MariaDB / MySQL
+- PHP yang kompatibel dengan aplikasi
+- Ekstensi PHP PDO MySQL, GD, Fileinfo, dan Mbstring
+- Git (opsional apabila menggunakan Download ZIP)
+
+### 1. Download Repository
+
+Clone repository menggunakan Git:
+
+```bash
+git clone https://github.com/Imkungoingglitch/secprog.git
+```
+
+Atau download secara langsung melalui GitHub:
+
+```text
+Code → Download ZIP → Extract
+```
+
+Pastikan folder project berada di:
+
+```text
+C:\xampp\htdocs\secprog
+```
+
+Jika menggunakan nama folder berbeda, sesuaikan path pada konfigurasi Apache.
+
+### 2. Jalankan XAMPP
+
+Buka XAMPP Control Panel, kemudian jalankan:
+
+- Apache
+- MySQL
+
+Buka phpMyAdmin melalui browser:
+
+```text
+http://localhost/phpmyadmin
+```
+
+### 3. Import Database
+
+1. Buka phpMyAdmin.
+2. Klik New.
+3. Buat database baru bernama `helpdesk`.
+4. Gunakan collation `utf8mb4_unicode_ci`.
+5. Pilih database `helpdesk`.
+6. Klik menu Import.
+7. Pilih file:
+
+```text
+database/schema.sql
+```
+
+8. Klik Import dan tunggu hingga selesai.
+
+Pastikan database memiliki tabel berikut:
+
+| No | Nama Tabel |
+|----|------------|
+| 1 | users |
+| 2 | categories |
+| 3 | tickets |
+| 4 | ticket_messages |
+| 5 | ticket_events |
+| 6 | attachments |
+| 7 | password_resets |
+| 8 | rate_limits |
+
+Tabel tambahan dapat tersedia sesuai versi schema yang digunakan.
+
+Gunakan database baru yang masih kosong untuk menghindari konflik struktur tabel dengan versi sebelumnya.
+
+### 4. Buat User Database
+
+Buka menu SQL di phpMyAdmin dan jalankan:
+
+```sql
+CREATE USER IF NOT EXISTS 'helpdesk'@'localhost'
+IDENTIFIED BY 'GANTI_PASSWORD_LOKAL';
+
+GRANT SELECT, INSERT, UPDATE, DELETE
+ON helpdesk.*
+TO 'helpdesk'@'localhost';
+
+FLUSH PRIVILEGES;
+```
+
+Ganti `GANTI_PASSWORD_LOKAL` dengan password database masing-masing.
+
+Jika user `helpdesk` sudah tersedia, gunakan password user tersebut atau sesuaikan melalui menu User Accounts.
+
+### 5. Konfigurasi Apache
+
+Buka XAMPP Control Panel.
+
+Pada bagian Apache, pilih:
+
+```text
+Config → Apache (httpd.conf)
+```
+
+Cari konfigurasi:
+
+```apache
+DocumentRoot "C:/xampp/htdocs"
+<Directory "C:/xampp/htdocs">
+```
+
+Ubah DocumentRoot dan path Directory menjadi:
+
+```apache
+DocumentRoot "C:/xampp/htdocs/secprog"
+
+<Directory "C:/xampp/htdocs/secprog">
+    Options -Indexes +FollowSymLinks
+    AllowOverride All
+    Require all granted
+
+    SetEnv DB_HOST "127.0.0.1"
+    SetEnv DB_PORT "3306"
+    SetEnv DB_NAME "helpdesk"
+    SetEnv DB_USER "helpdesk"
+    SetEnv DB_PASS "GANTI_PASSWORD_LOKAL"
+    SetEnv APP_URL "http://localhost"
+</Directory>
+```
+
+Pastikan password pada `DB_PASS` sama dengan password user database yang dibuat sebelumnya.
+
+Jangan membuat blok Directory yang bertumpuk. Sesuaikan blok konfigurasi yang sudah tersedia.
+
+Simpan konfigurasi, kemudian restart Apache.
+
+### 6. Konfigurasi Keamanan Apache
+
+Konfigurasi keamanan Docker tidak otomatis diterapkan pada XAMPP.
+
+Gunakan konfigurasi pada:
+
+```text
+docker/apache/zz-hardening.conf
+```
+
+sebagai referensi untuk menerapkan konfigurasi keamanan yang setara pada Apache XAMPP.
+
+Sesuaikan seluruh path container dengan lokasi project di Windows.
+
+Pastikan:
+
+- Directory listing dinonaktifkan.
+- Folder config, includes, database, docker, dan storage tidak dapat diakses langsung melalui browser.
+- File .env dan file konfigurasi sensitif tidak dapat diakses melalui browser.
+- Eksekusi PHP pada folder uploads dinonaktifkan.
+- Security headers diterapkan sesuai konfigurasi aplikasi.
+- Pengaturan keamanan session pada PHP diterapkan.
+
+Lakukan pengecekan konfigurasi Apache sebelum restart.
+
+```powershell
+& "C:\xampp\apache\bin\httpd.exe" -t
+```
+
+Jika hasilnya `Syntax OK`, konfigurasi Apache dapat digunakan.
+
+### 7. Konfigurasi Timezone
+
+Buka:
+
+```text
+C:\xampp\php\php.ini
+```
+
+Cari konfigurasi `date.timezone`, kemudian sesuaikan:
+
+```ini
+date.timezone = Asia/Jakarta
+```
+
+Restart Apache setelah melakukan perubahan.
+
+### 8. Jalankan Aplikasi
+
+Buka browser:
+
+```text
+http://localhost/
+```
+
+| Service | URL |
+|---------|-----|
+| BantuIT | http://localhost/ |
+| Login | http://localhost/auth/login.php |
+| Register | http://localhost/auth/register.php |
+| phpMyAdmin | http://localhost/phpmyadmin |
+
+Pengguna dapat membuat akun karyawan melalui halaman Register.
+
+### 9. Membuat Akun Administrator
+
+Buka PowerShell atau terminal VS Code pada folder project.
+
+```powershell
+cd C:\xampp\htdocs\secprog
+
+$env:DB_HOST = "127.0.0.1"
+$env:DB_PORT = "3306"
+$env:DB_NAME = "helpdesk"
+$env:DB_USER = "helpdesk"
+$env:DB_PASS = "GANTI_PASSWORD_LOKAL"
+$env:APP_URL = "http://localhost"
+
+& "C:\xampp\php\php.exe" database/create-admin.php
+```
+
+Ikuti instruksi pada terminal untuk membuat akun administrator.
+
+Password minimal 12 karakter dengan kombinasi:
+
+- Huruf besar
+- Huruf kecil
+- Angka
+- Simbol
+
+Tidak ada akun administrator default yang disimpan dalam repository.
+
+Environment variable pada terminal diperlukan karena konfigurasi SetEnv Apache tidak otomatis tersedia pada PHP CLI.
+
+### 10. Email pada Development Environment
+
+Aplikasi belum menggunakan mail server untuk pengiriman email secara langsung.
+
+Untuk melihat tautan reset password, undangan pengguna, dan pemberitahuan, periksa log PHP atau Apache sesuai konfigurasi lokal.
+
+Lokasi log Apache XAMPP:
+
+```text
+C:\xampp\apache\logs\error.log
+```
+
+### Catatan Instalasi XAMPP
+
+- Tidak perlu mengubah source code koneksi database.
+- Tidak perlu mengulangi query ALTER TABLE apabila menggunakan schema terbaru pada database kosong.
+- Password database disesuaikan dengan environment lokal.
+- File konfigurasi dan password pribadi tidak boleh di-commit ke GitHub.
+- Gunakan konfigurasi keamanan server yang setara dengan Docker sebelum melakukan security testing.
+- Jangan menggunakan database production atau data pribadi asli.
+
+---
+
+## 🐳 Menjalankan Aplikasi (Docker)
+
+### Prasyarat
+
+- Docker Desktop
+- Docker Compose
 - Git
 
-### Langkah
+### 1. Clone Repository
 
-**1. Clone repository**
 ```bash
 git clone https://github.com/Imkungoingglitch/secprog.git
 cd secprog
 ```
 
-**2. Buat file `.env` dari contoh**
+### 2. Buat File Environment
+
+Linux / Git Bash:
+
 ```bash
 cp .env.example .env
 ```
-Lalu buka `.env` dan ganti `DB_PASS` & `DB_ROOT_PASS` dengan password kamu sendiri.
 
-**3. Build & jalankan container**
+Windows PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Buka file `.env`, kemudian sesuaikan:
+
+- DB_PASS
+- DB_ROOT_PASS
+
+Gunakan password masing-masing.
+
+### 3. Build dan Jalankan Container
+
 ```bash
 docker compose up -d --build
 ```
 
-**4. Buka di browser**
+### 4. Buka Aplikasi
 
 | Service | URL |
 |---------|-----|
@@ -138,35 +441,49 @@ docker compose up -d --build
 
 phpMyAdmin **tidak ikut jalan secara default** dan hanya bisa dibuka dari komputer sendiri (`127.0.0.1`). Jalankan bila perlu dengan `docker compose --profile tools up -d`, lalu login memakai `DB_USER` / `DB_PASS` dari file `.env`.
 
-**5. Buat akun admin**
+Database akan diinisialisasi secara otomatis saat container database pertama kali dibuat.
 
-Tidak ada akun admin bawaan (supaya tidak ada password default di repo). Buat sendiri dengan:
+### 5. Buat Akun Administrator
+
 ```bash
 docker compose exec web php database/create-admin.php
 ```
-Isi nama, email, dan password (minimal 12 karakter, gabungan huruf besar, huruf kecil, angka, dan simbol,
-tidak boleh memuat nama/email). Kalau email sudah terdaftar, akun itu dijadikan admin.
-Karyawan bisa langsung daftar lewat halaman **Register**. Teknisi dan admin lain ditambahkan oleh admin
-di **Pengguna → Tambah pengguna**; mereka menerima tautan undangan untuk mengatur kata sandinya sendiri.
 
-**Email (development)**
+Isi nama, email, dan password sesuai instruksi terminal.
 
-Belum ada mail server, jadi semua "email" ditulis ke log container:
-```bash
-docker compose logs web | grep "Password reset link"      # lupa kata sandi
-docker compose logs web | grep "Account invitation link"  # undangan pengguna baru
-docker compose logs web | grep "Email to"                 # pemberitahuan status/balasan tiket
+Karyawan dapat mendaftar melalui halaman Register.
+
+Teknisi dan administrator lain dapat ditambahkan melalui:
+
+```text
+Pengguna → Tambah pengguna
 ```
 
-> 💡 Jika perintah `docker compose` tidak dikenal, pakai `docker-compose` (versi standalone).
+### 6. Email Development
 
-> 💡 Folder project di-*mount* ke dalam container, jadi setiap perubahan file PHP **langsung terlihat** tanpa perlu build ulang — cukup refresh browser.
->
-> 📁 Foto profil dan lampiran tiket disimpan di **volume Docker** (`uploads_data`, `attachments_data`), bukan di folder project. Dengan begitu upload tetap berjalan di Linux/Windows/Mac tanpa perlu mengubah izin folder.
+Email development dicatat melalui log container.
+
+```bash
+docker compose logs web
+```
+
+Untuk melihat log secara langsung:
+
+```bash
+docker compose logs -f web
+```
+
+Cari informasi berikut pada log:
+
+- Password reset link
+- Account invitation link
+- Email to
+
+Perubahan file PHP pada folder project yang di-mount ke container dapat terlihat setelah melakukan refresh browser.
 
 ---
 
-## 🐳 Perintah Docker yang Sering Dipakai
+## 📋 Perintah Docker
 
 | Perintah | Fungsi |
 |----------|--------|
@@ -175,82 +492,209 @@ docker compose logs web | grep "Email to"                 # pemberitahuan status
 | `docker compose down` | Menghentikan container (data database **tetap ada**) |
 | `docker compose down -v` | Menghentikan container **dan menghapus data database, foto profil, dan lampiran** |
 | `docker compose ps` | Melihat status container |
-| `docker compose logs -f web` | Melihat log Apache/PHP (termasuk error PHP) |
-| `docker compose exec web bash` | Masuk ke dalam container web |
-| `docker compose exec db mariadb -u helpdesk -p helpdesk` | Masuk ke console database |
+| `docker compose logs -f web` | Melihat log aplikasi |
+| `docker compose exec web bash` | Masuk ke container web |
+| `docker compose exec db mariadb -u helpdesk -p helpdesk` | Masuk ke database |
 
-### Reset database
-`database/schema.sql` hanya dijalankan saat database **pertama kali** dibuat.
-Kalau skema diubah dan ingin dijalankan ulang:
+### Reset Database Docker
+
 ```bash
 docker compose down -v
 docker compose up -d
 ```
-> ⚠️ Perintah ini **menghapus semua data** di database.
+
+**Peringatan:** Perintah tersebut menghapus data database pada volume Docker. Lakukan backup apabila data masih diperlukan.
 
 ---
 
 ## ⚙️ Environment Variables
 
-Diatur lewat file `.env` (salin dari `.env.example`). File `.env` **tidak di-commit** ke GitHub.
+Pada Docker, environment variable diatur melalui file `.env`.
 
-| Variable | Default | Keterangan |
-|----------|---------|------------|
-| `APP_PORT` | `8080` | Port aplikasi di host |
-| `PMA_PORT` | `8081` | Port phpMyAdmin di host |
-| `DB_NAME` | `helpdesk` | Nama database |
-| `DB_USER` | `helpdesk` | User database aplikasi |
-| `DB_PASS` | — (wajib) | Password user database |
-| `DB_ROOT_PASS` | — (wajib) | Password root MariaDB |
-| `APP_URL` | `http://localhost:8080` | Base URL aplikasi, dipakai untuk link reset password |
+Pada XAMPP, environment variable diatur melalui konfigurasi Apache menggunakan SetEnv.
 
-Di dalam PHP, nilai ini dibaca dengan `getenv('DB_HOST')`, `getenv('DB_NAME')`, dst.
+| Variable | Docker | XAMPP |
+|----------|--------|-------|
+| DB_HOST | db | 127.0.0.1 |
+| DB_PORT | 3306 | 3306 |
+| DB_NAME | helpdesk | helpdesk |
+| DB_USER | helpdesk | helpdesk |
+| DB_PASS | Password lokal | Password lokal |
+| DB_ROOT_PASS | Password root | Sesuai konfigurasi MySQL |
+| APP_URL | http://localhost:8080 | http://localhost |
+| APP_PORT | 8080 | 80 |
+| PMA_PORT | 8081 | 80 |
+
+Environment variable dibaca menggunakan fungsi `getenv()` pada PHP.
+
+File `.env` yang berisi kredensial tidak boleh diunggah ke GitHub.
 
 ---
 
 ## 🔒 Checklist Keamanan
 
-Target keamanan aplikasi ini (centang saat sudah diimplementasi):
+Checklist berikut merupakan kontrol keamanan yang didokumentasikan pada aplikasi. Efektivitas setiap kontrol perlu diverifikasi melalui security testing.
 
-**Autentikasi & Session**
-- [x] Password di-hash dengan `password_hash()` dan dicek dengan `password_verify()`
-- [x] `session_regenerate_id(true)` setelah login *(dan setelah ganti password)*
-- [x] Cookie session `HttpOnly` + `SameSite` *(diatur di `docker/php/php.ini`)*
-- [x] Batasi percobaan login (brute force protection) *(5x per email / 20x per IP per 15 menit, tabel `rate_limits`)*
-- [x] Token reset password acak (`random_bytes`), di-hash, dan punya masa berlaku *(SHA-256, 30 menit, sekali pakai)*
-- [x] Pesan error login / forgot password generik (cegah user enumeration)
-- [x] Session idle timeout 30 menit, logout hanya via POST + CSRF
-- [x] Kebijakan kata sandi kuat (≥ 12 karakter, gabungan huruf besar/kecil, angka, simbol, bukan nama/email)
-- [x] Akun baru dari admin memakai tautan undangan sekali pakai (admin tidak pernah tahu kata sandinya)
+### Authentication & Session
 
-**Input & Output**
-- [x] Semua query memakai **prepared statement** (PDO, `EMULATE_PREPARES = false`) — cegah SQL Injection
-- [x] Semua output di-escape dengan `htmlspecialchars()` (helper `e()`) — cegah XSS
-- [x] Content-Security-Policy tanpa inline script *(diatur di `docker/apache/zz-hardening.conf`)*
-- [x] Validasi input di sisi server
-- [x] Token **CSRF** di setiap form POST *(divalidasi otomatis untuk semua POST di `includes/auth.php`)*
+- [x] Password hashing menggunakan `password_hash()`
+- [x] Verifikasi password menggunakan `password_verify()`
+- [x] Session regeneration setelah login dan perubahan password
+- [x] HttpOnly dan SameSite Cookie
+- [x] Login rate limiting
+- [x] Brute force protection
+- [x] Password policy minimal 12 karakter
+- [x] Password reset token menggunakan random bytes
+- [x] Token reset password di-hash dan memiliki masa berlaku
+- [x] Token reset password hanya dapat digunakan sekali
+- [x] Generic authentication error message
+- [x] Session idle timeout 30 menit
+- [x] Logout melalui POST dengan CSRF protection
+- [x] Undangan akun melalui tautan sekali pakai
 
-**Otorisasi**
-- [x] Cek login di setiap halaman yang butuh login
-- [x] Cek role admin di halaman `admin/` *(role dibaca ulang dari DB setiap request)*
-- [x] Cek kepemilikan tiket di detail/edit/delete/lampiran/balasan — cegah **IDOR** *(`find_accessible_ticket()`)*
-- [x] Hak akses per peran (Karyawan / Teknisi / Administrator), field sensitif (status, user_id, role) tidak pernah dibaca dari form user — cegah **mass assignment**
-- [x] Aksi delete hanya lewat POST
+### Input & Output Security
 
-**Upload File**
-- [x] Validasi MIME type (`finfo`), ekstensi, dan ukuran file
-- [x] Gambar di-*re-encode* dengan GD (buang metadata / payload tersembunyi)
-- [x] Lampiran tiket (JPG/PNG/PDF/DOCX, maks. 10 MB, maks. 5 berkas) disimpan di luar akses langsung browser dengan nama acak, diunduh hanya lewat `tickets/attachment.php` dengan `Content-Disposition: attachment`, `nosniff`, dan CSP `sandbox`
-- [x] Ekspor CSV dilindungi dari **CSV/formula injection**
-- [x] Rename file dengan nama acak
-- [x] Eksekusi PHP di folder `uploads/` dimatikan *(diatur di `docker/apache/zz-hardening.conf`)*
+- [x] PDO Prepared Statement
+- [x] SQL Injection prevention
+- [x] Output escaping menggunakan `htmlspecialchars()`
+- [x] Cross-Site Scripting (XSS) prevention
+- [x] Server-side input validation
+- [x] CSRF token validation pada POST request
+- [x] Content Security Policy (CSP)
 
-**Konfigurasi Server**
-- [x] `expose_php = Off`, `ServerTokens Prod`, `ServerSignature Off`
-- [x] Error PHP tidak ditampilkan ke user (hanya di log)
-- [x] Directory listing dimatikan
-- [x] Folder `config/`, `includes/`, `database/` dan file `.env` tidak bisa diakses dari browser
-- [x] Security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`)
+### Authorization & Access Control
+
+- [x] Role-Based Access Control (RBAC)
+- [x] Authentication check
+- [x] Administrator authorization check
+- [x] Ticket ownership validation
+- [x] Insecure Direct Object Reference (IDOR) prevention
+- [x] Mass assignment prevention
+- [x] Delete action melalui POST request
+
+### File Upload Security
+
+- [x] File extension validation
+- [x] MIME type validation menggunakan Fileinfo
+- [x] File size validation
+- [x] Random filename
+- [x] Image re-encoding menggunakan GD
+- [x] Attachment access control
+- [x] Pencegahan eksekusi PHP pada folder uploads
+- [x] Lampiran disimpan pada folder storage
+- [x] Maksimal ukuran lampiran 10 MB
+- [x] Maksimal 5 lampiran
+- [x] CSV / formula injection prevention
+
+### Server Security
+
+- [x] Directory listing disabled
+- [x] Sensitive directory protection
+- [x] PHP error logging
+- [x] PHP version exposure disabled
+- [x] Server signature disabled
+- [x] X-Content-Type-Options
+- [x] X-Frame-Options
+- [x] Referrer-Policy
+- [x] Content Security Policy
+
+> Checklist di atas mengikuti dokumentasi implementasi aplikasi.
+> Kontrol pada level Apache dan PHP harus diverifikasi kembali apabila menggunakan XAMPP karena konfigurasi hardening Docker tidak otomatis diterapkan.
+
+---
+
+## 🧪 Panduan Penetration Testing
+
+BantuIT dapat digunakan sebagai target pengujian keamanan dalam lingkungan lokal untuk keperluan akademik mata kuliah Secure Programming.
+
+### Persiapan
+
+1. Download atau clone repository.
+2. Gunakan branch atau commit yang telah disepakati.
+3. Jalankan aplikasi menggunakan Docker atau XAMPP.
+4. Pastikan database berhasil diinisialisasi.
+5. Buat akun pengujian sesuai role yang diperlukan.
+6. Gunakan data dummy selama pengujian.
+
+Docker direkomendasikan untuk pengujian yang membutuhkan konfigurasi server seragam.
+
+### Target Pengujian
+
+| Environment | Target URL |
+|-------------|------------|
+| XAMPP | http://localhost/ |
+| Docker | http://localhost:8080 |
+
+### Testing Accounts
+
+Penguji dapat membuat akun sesuai kebutuhan pengujian.
+
+| Role | Cara Mendapatkan Akun |
+|------|----------------------|
+| Karyawan | Register melalui aplikasi |
+| Teknisi | Ditambahkan melalui akun administrator |
+| Administrator | Dibuat menggunakan create-admin.php |
+
+Tidak terdapat password default yang disimpan dalam repository.
+
+### Functional Testing
+
+- Login dan logout
+- Register
+- Forgot dan reset password
+- Create ticket
+- View ticket
+- Edit dan delete ticket
+- Upload dan download attachment
+- Reply ticket
+- Ticket assignment
+- Update ticket status
+- Export ticket
+- Update profile
+- Change password
+- Manage users
+- Manage categories
+
+### Security Testing Scope
+
+| No | Pengujian |
+|----|-----------|
+| 1 | Authentication Security |
+| 2 | Session Management |
+| 3 | Broken Access Control |
+| 4 | SQL Injection |
+| 5 | Cross-Site Scripting (XSS) |
+| 6 | Cross-Site Request Forgery (CSRF) |
+| 7 | Insecure Direct Object Reference (IDOR) |
+| 8 | File Upload Security |
+| 9 | Password Reset Security |
+| 10 | Rate Limiting |
+| 11 | Security Misconfiguration |
+| 12 | Sensitive Data Exposure |
+
+### Dokumentasi Hasil Pengujian
+
+Setiap temuan dapat didokumentasikan menggunakan format berikut:
+
+| Field | Keterangan |
+|-------|------------|
+| Vulnerability | Nama kerentanan |
+| Severity | Tingkat risiko |
+| Endpoint | Halaman atau endpoint terkait |
+| Description | Penjelasan kerentanan |
+| Steps to Reproduce | Langkah reproduksi |
+| Evidence | Screenshot atau bukti pengujian |
+| Impact | Dampak kerentanan |
+| Recommendation | Rekomendasi perbaikan |
+
+### Testing Rules
+
+- Pengujian hanya dilakukan pada aplikasi yang telah diizinkan.
+- Gunakan environment lokal atau staging yang disepakati.
+- Jangan menggunakan data pribadi atau kredensial asli.
+- Jangan melakukan pengujian terhadap sistem di luar ruang lingkup.
+- Catat versi aplikasi dan environment yang digunakan.
+- Dokumentasikan setiap temuan secara jelas.
 
 ---
 
@@ -258,25 +702,77 @@ Target keamanan aplikasi ini (centang saat sudah diimplementasi):
 
 | Masalah | Solusi |
 |---------|--------|
-| `Isi DB_PASS di file .env` | File `.env` belum dibuat. Jalankan `cp .env.example .env` |
-| `port is already allocated` | Port 8080/8081 sudah dipakai. Ganti `APP_PORT` / `PMA_PORT` di `.env` |
-| Halaman blank / error 500 | Lihat error di `docker compose logs -f web` (error tidak ditampilkan di browser) |
-| Perubahan `schema.sql` tidak masuk | Reset database (lihat [Reset database](#reset-database)) |
-| `unknown command: docker compose` | Plugin Compose belum terpasang. Pakai `docker-compose` atau pasang plugin `docker-compose-plugin` |
+| Apache tidak berjalan | Periksa konflik port dan konfigurasi httpd.conf |
+| MySQL tidak berjalan | Periksa konflik port database |
+| DB_PASS environment variable is not set | Pastikan environment variable sudah dikonfigurasi |
+| Database connection failed | Periksa DB_HOST, DB_NAME, DB_USER, dan DB_PASS |
+| Unknown database | Buat database helpdesk |
+| Table doesn't exist | Pastikan schema.sql berhasil di-import |
+| Unknown column | Pastikan menggunakan schema database terbaru |
+| Foreign key constraint error | Gunakan database kosong dan schema yang sesuai |
+| Halaman error 404 | Periksa DocumentRoot dan lokasi project |
+| Halaman error 500 | Periksa log PHP dan Apache |
+| CSS atau ikon tidak muncul | Periksa DocumentRoot, APP_URL, dan folder assets |
+| Upload gagal | Periksa ekstensi PHP, batas upload, dan izin folder storage/uploads |
+| Waktu tidak sesuai | Periksa konfigurasi timezone PHP |
+| Docker port already allocated | Sesuaikan APP_PORT atau PMA_PORT |
+| Perubahan schema Docker tidak muncul | Lakukan migrasi atau reset database setelah backup |
 
 ---
 
 ## 👥 Kerja Tim
 
-Panduan Git untuk anggota tim ada di **[CONTRIBUTING.md](CONTRIBUTING.md)**, berisi:
-- Alur kerja dengan branch (`branch` → `add` → `commit` → `push` → Pull Request → merge)
-- Cheat sheet perintah Git (status, branch, stash, pull, dll)
-- Cara membatalkan perubahan / commit
-- Aturan penamaan branch & format pesan commit
-- Cara mengatasi conflict
+Panduan Git untuk anggota tim tersedia pada:
+
+[CONTRIBUTING.md](CONTRIBUTING.md)
+
+### Git Workflow
+
+```text
+Create Branch
+      ↓
+Development
+      ↓
+Testing
+      ↓
+Git Add
+      ↓
+Git Commit
+      ↓
+Git Push
+      ↓
+Pull Request
+      ↓
+Code Review
+      ↓
+Merge
+```
+
+### Ketentuan Kolaborasi
+
+- Gunakan branch sesuai pembagian tugas.
+- Lakukan testing sebelum membuat Pull Request.
+- Gunakan commit message yang jelas.
+- Jangan mengunggah file environment yang berisi password.
+- Jangan mengunggah data testing yang mengandung informasi sensitif.
+- Pastikan perubahan database terdokumentasi.
+- Lakukan review sebelum merge.
 
 ### Anggota Tim
+
 | Nama | NIM | Bagian |
 |------|-----|--------|
 | | | |
 | | | |
+
+---
+
+## 📌 Project Information
+
+**Project Name:** BantuIT — IT Helpdesk
+
+**Course:** Secure Programming
+
+**Purpose:** Academic Project, Secure Web Application Development, and Penetration Testing.
+
+© 2026 BantuIT
