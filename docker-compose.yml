@@ -15,6 +15,10 @@ services:
     volumes:
       # Mount source code supaya perubahan langsung terlihat tanpa rebuild
       - ./:/var/www/html
+      # Folder yang ditulisi aplikasi memakai volume Docker (dimiliki www-data),
+      # supaya upload tetap jalan walau folder hasil git clone tidak bisa ditulisi
+      - uploads_data:/var/www/html/uploads/profiles
+      - attachments_data:/var/www/html/storage/attachments
     depends_on:
       db:
         condition: service_healthy
@@ -25,6 +29,8 @@ services:
     container_name: helpdesk-db
     environment:
       MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASS:?Isi DB_ROOT_PASS di file .env}
+      # Akun root hanya bisa login dari dalam container database
+      MARIADB_ROOT_HOST: localhost
       MARIADB_DATABASE: ${DB_NAME:-helpdesk}
       MARIADB_USER: ${DB_USER:-helpdesk}
       MARIADB_PASSWORD: ${DB_PASS:?Isi DB_PASS di file .env}
@@ -39,11 +45,15 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # Opsional, tidak ikut jalan secara default. Aktifkan dengan:
+  #   docker compose --profile tools up -d
   phpmyadmin:
     image: phpmyadmin:5
     container_name: helpdesk-pma
+    profiles: ["tools"]
     ports:
-      - "${PMA_PORT:-8081}:80"
+      # Hanya bisa dibuka dari komputer ini, tidak dari jaringan
+      - "127.0.0.1:${PMA_PORT:-8081}:80"
     environment:
       PMA_HOST: db
     depends_on:
@@ -53,3 +63,5 @@ services:
 
 volumes:
   db_data:
+  uploads_data:
+  attachments_data:
