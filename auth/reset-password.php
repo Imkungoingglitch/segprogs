@@ -10,6 +10,8 @@ if (current_user() !== null) {
     exit;
 }
 
+header('Cache-Control: no-store');
+
 function find_reset_request(string $token): ?array
 {
     if (preg_match('/^[a-f0-9]{64}$/', $token) !== 1) {
@@ -46,16 +48,29 @@ if ($reset !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$errors) {
         $pdo = db();
         $pdo->beginTransaction();
-        $pdo->prepare('UPDATE users SET password_hash = ?, password_changed_at = NOW() WHERE id = ?')
-            ->execute([password_hash($password, PASSWORD_DEFAULT), $reset['user_id']]);
-        $pdo->prepare('DELETE FROM password_resets WHERE user_id = ?')->execute([$reset['user_id']]);
-        $pdo->commit();
 
-        rate_limit_clear('login_email', $reset['email']);
+        $consume = $pdo->prepare(
+            'DELETE pr FROM password_resets pr
+             JOIN users u ON u.id = pr.user_id
+             WHERE pr.token_hash = ? AND pr.expires_at > NOW() AND u.is_active = 1'
+        );
+        $consume->execute([hash('sha256', $token)]);
 
-        $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Kata sandi berhasil diatur. Silakan masuk.'];
-        header('Location: /auth/login.php');
-        exit;
+        if ($consume->rowCount() !== 1) {
+            $pdo->rollBack();
+            $reset = null;
+        } else {
+            $pdo->prepare('UPDATE users SET password_hash = ?, password_changed_at = NOW() WHERE id = ?')
+                ->execute([password_hash($password, PASSWORD_DEFAULT), $reset['user_id']]);
+            $pdo->prepare('DELETE FROM password_resets WHERE user_id = ?')->execute([$reset['user_id']]);
+            $pdo->commit();
+
+            rate_limit_clear('login_email', $reset['email']);
+
+            $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Kata sandi berhasil diatur. Silakan masuk.'];
+            header('Location: /auth/login.php');
+            exit;
+        }
     }
 }
 
