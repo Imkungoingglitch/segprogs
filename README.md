@@ -436,10 +436,10 @@ docker compose up -d --build
 
 | Service | URL |
 |---------|-----|
-| BantuIT | http://localhost:8080 |
-| phpMyAdmin | http://localhost:8081 |
+| Aplikasi Helpdesk | http://localhost:8080 |
+| phpMyAdmin (opsional) | http://localhost:8081 |
 
-Login phpMyAdmin menggunakan DB_USER dan DB_PASS dari file `.env`.
+phpMyAdmin **tidak ikut jalan secara default** dan hanya bisa dibuka dari komputer sendiri (`127.0.0.1`). Jalankan bila perlu dengan `docker compose --profile tools up -d`, lalu login memakai `DB_USER` / `DB_PASS` dari file `.env`.
 
 Database akan diinisialisasi secara otomatis saat container database pertama kali dibuat.
 
@@ -487,10 +487,10 @@ Perubahan file PHP pada folder project yang di-mount ke container dapat terlihat
 
 | Perintah | Fungsi |
 |----------|--------|
-| `docker compose up -d` | Menjalankan container |
-| `docker compose up -d --build` | Build ulang dan menjalankan container |
-| `docker compose down` | Menghentikan container |
-| `docker compose down -v` | Menghentikan container dan menghapus volume |
+| `docker compose up -d` | Menjalankan semua container |
+| `docker compose up -d --build` | Build ulang image lalu jalankan (setelah ubah `Dockerfile` / `docker/`) |
+| `docker compose down` | Menghentikan container (data database **tetap ada**) |
+| `docker compose down -v` | Menghentikan container **dan menghapus data database, foto profil, dan lampiran** |
 | `docker compose ps` | Melihat status container |
 | `docker compose logs -f web` | Melihat log aplikasi |
 | `docker compose exec web bash` | Masuk ke container web |
