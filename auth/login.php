@@ -15,6 +15,7 @@ const LOGIN_EMAIL_MAX    = 5;
 const LOGIN_IP_WINDOW    = 900;
 const LOGIN_IP_MAX       = 30;
 const REMEMBER_COOKIE    = 'bantuit_email';
+const LOGIN_DUMMY_HASH   = '$2y$10$bdblEL9.6cKQwZalOGYM4uCevFTdwDcCXAsoLPJBz3fw6GTQhv//O';
 
 $error      = null;
 $retryAfter = 0;
@@ -42,7 +43,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt->execute([$email]);
             $user = $stmt->fetch();
 
-            $hash  = $user['password_hash'] ?? password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT);
+            $hash  = $user['password_hash'] ?? LOGIN_DUMMY_HASH;
             $valid = password_verify($password, $hash);
 
             if ($user && $valid && (int) $user['is_active'] === 1) {

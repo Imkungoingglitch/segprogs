@@ -92,8 +92,8 @@ secprog/
 │   ├── js/app.js                 # tanpa inline script (aman untuk CSP)
 │   ├── icons/                    # ikon SVG hasil ekspor Figma
 │   └── fonts/                    # Inter (self-hosted, lisensi OFL)
-├── uploads/profiles/             # foto profil (tidak di-commit, PHP tidak dieksekusi)
-├── storage/attachments/          # lampiran tiket (tidak di-commit, diblokir dari browser)
+├── uploads/profiles/             # foto profil (disimpan di volume Docker, PHP tidak dieksekusi)
+├── storage/attachments/          # lampiran tiket (disimpan di volume Docker, diblokir dari browser)
 ├── database/
 │   ├── schema.sql                # skema tabel, dijalankan otomatis oleh MariaDB
 │   └── create-admin.php          # CLI untuk membuat akun admin
@@ -134,9 +134,9 @@ docker compose up -d --build
 | Service | URL |
 |---------|-----|
 | Aplikasi Helpdesk | http://localhost:8080 |
-| phpMyAdmin | http://localhost:8081 |
+| phpMyAdmin (opsional) | http://localhost:8081 |
 
-Login phpMyAdmin memakai `DB_USER` / `DB_PASS` dari file `.env`.
+phpMyAdmin **tidak ikut jalan secara default** dan hanya bisa dibuka dari komputer sendiri (`127.0.0.1`). Jalankan bila perlu dengan `docker compose --profile tools up -d`, lalu login memakai `DB_USER` / `DB_PASS` dari file `.env`.
 
 **5. Buat akun admin**
 
@@ -161,6 +161,8 @@ docker compose logs web | grep "Email to"                 # pemberitahuan status
 > 💡 Jika perintah `docker compose` tidak dikenal, pakai `docker-compose` (versi standalone).
 
 > 💡 Folder project di-*mount* ke dalam container, jadi setiap perubahan file PHP **langsung terlihat** tanpa perlu build ulang — cukup refresh browser.
+>
+> 📁 Foto profil dan lampiran tiket disimpan di **volume Docker** (`uploads_data`, `attachments_data`), bukan di folder project. Dengan begitu upload tetap berjalan di Linux/Windows/Mac tanpa perlu mengubah izin folder.
 
 ---
 
@@ -171,7 +173,7 @@ docker compose logs web | grep "Email to"                 # pemberitahuan status
 | `docker compose up -d` | Menjalankan semua container |
 | `docker compose up -d --build` | Build ulang image lalu jalankan (setelah ubah `Dockerfile` / `docker/`) |
 | `docker compose down` | Menghentikan container (data database **tetap ada**) |
-| `docker compose down -v` | Menghentikan container **dan menghapus data database** |
+| `docker compose down -v` | Menghentikan container **dan menghapus data database, foto profil, dan lampiran** |
 | `docker compose ps` | Melihat status container |
 | `docker compose logs -f web` | Melihat log Apache/PHP (termasuk error PHP) |
 | `docker compose exec web bash` | Masuk ke dalam container web |
