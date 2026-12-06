@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+date_default_timezone_set('Asia/Jakarta');
+
 const APP_NAME      = 'BantuIT';
 const SUPPORT_EMAIL = 'it.support@nusantara.co.id';
 const SUPPORT_PHONE = 'Ekstensi 150';
