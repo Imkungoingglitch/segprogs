@@ -66,6 +66,7 @@ if ($reset !== null && $_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->commit();
 
             rate_limit_clear('login_email', $reset['email']);
+            security_log('password_reset', ['target_id' => (int) $reset['user_id']]);
 
             $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Kata sandi berhasil diatur. Silakan masuk.'];
             header('Location: /auth/login.php');

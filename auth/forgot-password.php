@@ -31,14 +31,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Masukkan alamat email yang valid.';
     } elseif ($cooldown > 0) {
     } elseif (
-        rate_limit_count('forgot_ip', $ip, FORGOT_WINDOW_SECONDS) >= FORGOT_MAX_PER_IP
-        || rate_limit_count('forgot_email', $email, FORGOT_WINDOW_SECONDS) >= FORGOT_MAX_PER_EMAIL
+        rate_limit_attempt('forgot_ip', $ip, FORGOT_WINDOW_SECONDS, FORGOT_MAX_PER_IP) === null
+        || rate_limit_attempt('forgot_email', $email, FORGOT_WINDOW_SECONDS, FORGOT_MAX_PER_EMAIL) === null
     ) {
         $error = 'Terlalu banyak permintaan pemulihan. Coba lagi dalam 15 menit.';
+        security_log('password_reset_blocked', ['email' => $email]);
     } else {
-        rate_limit_hit('forgot_ip', $ip);
-        rate_limit_hit('forgot_email', $email);
-
         $stmt = db()->prepare('SELECT id FROM users WHERE email = ? AND is_active = 1');
         $stmt->execute([$email]);
         $userId = $stmt->fetchColumn();
@@ -46,6 +44,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($userId !== false) {
             create_password_token((int) $userId, RESET_TOKEN_TTL_MINUTES, 'Password reset link');
         }
+        security_log('password_reset_requested', ['email' => $email, 'account_exists' => $userId !== false]);
 
         $_SESSION['forgot_sent_at'] = time();
         $cooldown = RESEND_COOLDOWN;

@@ -178,6 +178,24 @@ function rate_limit_hit(string $action, string $identifier): void
     $stmt->execute([$action, mb_substr($identifier, 0, 255)]);
 }
 
+function rate_limit_attempt(string $action, string $identifier, int $windowSeconds, int $max): ?int
+{
+    if (rate_limit_count($action, $identifier, $windowSeconds) >= $max) {
+        return null;
+    }
+
+    rate_limit_hit($action, $identifier);
+    $id = (int) db()->lastInsertId();
+
+    return rate_limit_count($action, $identifier, $windowSeconds) > $max ? null : $id;
+}
+
+function security_log(string $event, array $context = []): void
+{
+    $entry = ['event' => $event, 'ip' => $_SERVER['REMOTE_ADDR'] ?? 'cli', 'user_id' => $_SESSION['user_id'] ?? null] + $context;
+    error_log('[security] ' . json_encode($entry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+}
+
 function rate_limit_clear(string $action, string $identifier): void
 {
     $stmt = db()->prepare('DELETE FROM rate_limits WHERE action = ? AND identifier = ?');

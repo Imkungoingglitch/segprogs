@@ -80,11 +80,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 )->execute([...$values, password_hash(bin2hex(random_bytes(32)), PASSWORD_DEFAULT)]);
                 $newId = (int) db()->lastInsertId();
                 create_password_token($newId, INVITE_TTL_MINUTES, 'Account invitation link');
+                security_log('user_created', ['target_id' => $newId, 'email' => $form['email'], 'role' => $form['role']]);
                 $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Pengguna ' . $form['name'] . ' ditambahkan. Tautan untuk mengatur kata sandi telah dikirim (berlaku 24 jam).'];
             } else {
                 db()->prepare(
                     'UPDATE users SET name = ?, email = ?, department = ?, job_title = ?, phone = ?, role = ?, is_active = ? WHERE id = ?'
                 )->execute([...$values, $target['id']]);
+                security_log('user_updated', [
+                    'target_id' => (int) $target['id'],
+                    'role'      => [$target['role'], $form['role']],
+                    'is_active' => [(int) $target['is_active'], (int) $form['is_active']],
+                    'email'     => [$target['email'], $form['email']],
+                ]);
                 if ((int) $form['is_active'] === 0 || $form['email'] !== $target['email']) {
                     db()->prepare('DELETE FROM password_resets WHERE user_id = ?')->execute([$target['id']]);
                 }

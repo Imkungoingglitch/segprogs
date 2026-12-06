@@ -27,8 +27,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $password = $_POST['password'] ?? '';
     $passwordConfirm = $_POST['password_confirm'] ?? '';
 
-    if (rate_limit_count('register_ip', $_SERVER['REMOTE_ADDR'], REGISTER_WINDOW_SECONDS) >= REGISTER_MAX_PER_IP) {
-        $errors['form'] = 'Terlalu banyak pendaftaran dari jaringan Anda. Coba lagi nanti.';
+    if (rate_limit_attempt('register_ip', $_SERVER['REMOTE_ADDR'], REGISTER_WINDOW_SECONDS, REGISTER_MAX_PER_IP) === null) {
+        $errors['form'] = 'Terlalu banyak percobaan pendaftaran dari jaringan Anda. Coba lagi nanti.';
+        security_log('register_blocked', ['email' => $email]);
     }
     if (!(mb_strlen($name) >= 2 && mb_strlen($name) <= 100)) {
         $errors['name'] = 'Nama harus 2–100 karakter.';
@@ -54,13 +55,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if ($stmt->fetchColumn()) {
             $errors['email'] = 'Email ini sudah terdaftar.';
+            security_log('register_existing_email', ['email' => $email]);
         } else {
             try {
                 db()->prepare(
                     "INSERT INTO users (name, email, password_hash, role, department, password_changed_at)
                      VALUES (?, ?, ?, 'user', ?, NOW())"
                 )->execute([$name, $email, password_hash($password, PASSWORD_DEFAULT), $department]);
-                rate_limit_hit('register_ip', $_SERVER['REMOTE_ADDR']);
+                security_log('register', ['new_user_id' => (int) db()->lastInsertId(), 'email' => $email]);
 
                 $_SESSION['flash'][] = ['type' => 'success', 'message' => 'Akun berhasil dibuat. Silakan masuk.'];
                 header('Location: /auth/login.php');
